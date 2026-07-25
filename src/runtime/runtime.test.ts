@@ -14,6 +14,7 @@ import {
   runDailyRanking,
   runHealthcheck,
   runReminderDelivery,
+  type JobDependencies,
 } from '@/runtime/jobs.js'
 import { startBot, type ProcessController } from '@/runtime/bot.js'
 import { createShutdownController } from '@/runtime/shutdown.js'
@@ -118,51 +119,49 @@ describe('runtime jobs', () => {
     })
     let getRates = () => pendingRates
 
-    const jobs = registerJobs(
-      {
-        state,
-        memoryStore: {
-          load: () => state,
-          save: () => undefined,
-        },
-        publisher: {
-          reply: async () => undefined,
-          post: async () => undefined,
-          reaction: async () => undefined,
-        },
-        relayQuery: {
-          scan: async () => [],
-          count: async () => 0,
-          metadata: async () => null,
-        },
-        currencyRates: {
-          getRates: () => getRates(),
-        },
-        healthcheck: {
-          ping: async () => ({ ok: true }),
-        },
-        relay: {
-          getStatus: () => relayStatus(),
-        },
-        clock: {
-          now: () => new Date(2_000),
-          unixTime: () => 2,
-        },
-        logger: {
-          info: () => undefined,
-          error: (message, details) => {
-            errors.push({ message, details })
-          },
-        },
-        timezone: 'Asia/Tokyo',
+    const dependencies = {
+      state,
+      memoryStore: {
+        load: () => state,
+        save: () => undefined,
       },
-      {
-        schedule: (expression, task, options) => {
-          registrations.push({ expression, task, options })
-          return scheduledTask(options?.name ?? expression, stoppedJobs, destroyedJobs)
+      publisher: {
+        reply: async () => undefined,
+        post: async () => undefined,
+        reaction: async () => undefined,
+      },
+      relayQuery: {
+        scan: async () => [],
+        count: async () => 0,
+        metadata: async () => null,
+      },
+      currencyRates: {
+        getRates: () => getRates(),
+      },
+      healthcheck: {
+        ping: async () => ({ ok: true }),
+      },
+      relay: {
+        getStatus: () => relayStatus(),
+      },
+      clock: {
+        now: () => new Date(2_000),
+        unixTime: () => 2,
+      },
+      logger: {
+        info: () => undefined,
+        error: (message, details) => {
+          errors.push({ message, details })
         },
-      }
-    )
+      },
+      timezone: 'Asia/Tokyo',
+    } satisfies JobDependencies
+    const jobs = registerJobs(dependencies, {
+      schedule: (expression, task, options) => {
+        registrations.push({ expression, task, options })
+        return scheduledTask(options?.name ?? expression, stoppedJobs, destroyedJobs)
+      },
+    })
 
     assert.deepEqual(
       registrations.map(({ expression, options }) => ({ expression, options })),
@@ -245,7 +244,23 @@ describe('runtime jobs', () => {
       },
     ])
 
-    jobs.stop()
+    let resolveDrainingRates: typeof resolveRates = () => undefined
+    const drainingRates = new Promise<{
+      btc2usd: number
+      btc2jpy: number
+      usd2jpy: number
+    }>((resolve) => {
+      resolveDrainingRates = resolve
+    })
+    getRates = () => drainingRates
+    const runningJob = Promise.resolve(currencyJob.task(taskContext()))
+    let stopCompleted = false
+    const stopping = jobs.stop(1_000).then((result) => {
+      stopCompleted = true
+      return result
+    })
+    await Promise.resolve()
+
     assert.deepEqual(stoppedJobs, [
       'dailyRanking',
       'saveMemory',
@@ -253,7 +268,42 @@ describe('runtime jobs', () => {
       'deliverReminders',
       'healthcheck',
     ])
+    assert.equal(stopCompleted, false)
+    assert.deepEqual(destroyedJobs, [])
+
+    resolveDrainingRates({ btc2usd: 4, btc2jpy: 5, usd2jpy: 6 })
+    await runningJob
+    assert.deepEqual(await stopping, { timedOutJobNames: [] })
     assert.deepEqual(destroyedJobs, stoppedJobs)
+
+    const timeoutRegistrations: Array<{ task: TaskFn; options?: TaskOptions }> = []
+    const timeoutJobs = registerJobs(dependencies, {
+      schedule: (expression, task, options) => {
+        timeoutRegistrations.push({ task, options })
+        return scheduledTask(options?.name ?? expression, [], [])
+      },
+    })
+    let resolveTimedOutRates: typeof resolveRates = () => undefined
+    const timedOutRates = new Promise<{
+      btc2usd: number
+      btc2jpy: number
+      usd2jpy: number
+    }>((resolve) => {
+      resolveTimedOutRates = resolve
+    })
+    getRates = () => timedOutRates
+    const timedOutCurrencyJob = timeoutRegistrations.find(
+      ({ options }) => options?.name === 'updateCurrency'
+    )
+    assert.ok(timedOutCurrencyJob)
+    const timedOutExecution = Promise.resolve(timedOutCurrencyJob.task(taskContext()))
+
+    assert.deepEqual(await timeoutJobs.stop(0), {
+      timedOutJobNames: ['updateCurrency'],
+    })
+
+    resolveTimedOutRates({ btc2usd: 7, btc2jpy: 8, usd2jpy: 9 })
+    await timedOutExecution
   })
 
   it('currency rateを同一時刻で更新する', async () => {
@@ -528,8 +578,12 @@ describe('runtime jobs', () => {
 })
 
 describe('shutdown', () => {
-  it('並行して呼ばれても保存とcloseを一度だけ実行する', async () => {
+  it('並行して呼ばれてもjob drain後の保存とcloseを一度だけ実行する', async () => {
     const calls: string[] = []
+    let finishJobDrain: () => void = () => undefined
+    const jobDrain = new Promise<void>((resolve) => {
+      finishJobDrain = resolve
+    })
     const controller = createShutdownController({
       state: { system: createDefaultSystemState(), users: new Map() },
       memoryStore: {
@@ -550,8 +604,10 @@ describe('shutdown', () => {
         },
       },
       jobs: {
-        stop: () => {
+        stop: async () => {
           calls.push('jobs.stop')
+          await jobDrain
+          return { timedOutJobNames: [] }
         },
       },
       keyValueStore: {
@@ -563,10 +619,71 @@ describe('shutdown', () => {
       logger: { info: () => undefined, error: () => undefined },
     })
 
-    await Promise.all([controller.shutdown('first'), controller.shutdown('second')])
+    const shutdowns = Promise.all([controller.shutdown('first'), controller.shutdown('second')])
+    await Promise.resolve()
+
+    assert.deepEqual(calls, ['jobs.stop'])
+
+    finishJobDrain()
+    await shutdowns
     controller.saveState()
 
     assert.deepEqual(calls, ['jobs.stop', 'save', 'relay.close', 'store.close'])
+  })
+
+  it('job drainがtimeoutしても名前を記録してcleanupを継続する', async () => {
+    const calls: string[] = []
+    const errors: Array<{ message: string; details?: unknown }> = []
+    const controller = createShutdownController({
+      state: { system: createDefaultSystemState(), users: new Map() },
+      memoryStore: {
+        load: () => {
+          throw new Error('not used')
+        },
+        save: () => {
+          calls.push('save')
+        },
+      },
+      relay: {
+        connect: async () => undefined,
+        getStatus: () => relayStatus(),
+        publish: async () => 'ok',
+        subscribe: () => ({ close: () => undefined }),
+        close: () => {
+          calls.push('relay.close')
+        },
+      },
+      jobs: {
+        stop: async () => {
+          calls.push('jobs.stop')
+          return { timedOutJobNames: ['deliverReminders'] }
+        },
+      },
+      keyValueStore: {
+        set: async () => undefined,
+        close: async () => {
+          calls.push('store.close')
+        },
+      },
+      logger: {
+        info: () => undefined,
+        error: (message, details) => {
+          errors.push({ message, details })
+        },
+      },
+    })
+
+    await controller.shutdown('test')
+
+    assert.deepEqual(calls, ['jobs.stop', 'save', 'relay.close', 'store.close'])
+    assert.deepEqual(errors, [
+      {
+        message: '実行中のcron jobの終了待機がtimeoutしました',
+        details: {
+          jobNames: ['deliverReminders'],
+        },
+      },
+    ])
   })
 
   it('起動途中の失敗でも同じcleanup pathを使う', async () => {

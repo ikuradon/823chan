@@ -20,6 +20,8 @@ export const JOB_SCHEDULES = {
   healthcheck: '* * * * *',
 } as const
 
+const DEFAULT_JOB_DRAIN_TIMEOUT_MS = 10_000
+
 export interface JobDependencies {
   state: BotState
   memoryStore: MemoryStore
@@ -34,31 +36,60 @@ export interface JobDependencies {
 }
 
 export interface RegisteredJobs {
-  stop(): void
+  stop(timeoutMs?: number): Promise<JobDrainResult>
 }
 
 export interface CronScheduler {
   schedule(expression: string, task: TaskFn, options?: TaskOptions): ScheduledTask
 }
 
-type JobName = keyof typeof JOB_SCHEDULES
+export type JobName = keyof typeof JOB_SCHEDULES
+
+export interface JobDrainResult {
+  timedOutJobNames: readonly JobName[]
+}
+
+interface InFlightJob {
+  name: JobName
+  execution: Promise<void>
+}
 
 export function registerJobs(
   dependencies: JobDependencies,
   scheduler: CronScheduler = cron
 ): RegisteredJobs {
+  const inFlightJobs = new Set<InFlightJob>()
   const tasks: ScheduledTask[] = [
-    schedule('dailyRanking', () => runDailyRanking(dependencies), dependencies, scheduler),
+    schedule(
+      'dailyRanking',
+      () => runDailyRanking(dependencies),
+      dependencies,
+      scheduler,
+      inFlightJobs
+    ),
     schedule(
       'saveMemory',
       () => {
         dependencies.memoryStore.save(dependencies.state)
       },
       dependencies,
-      scheduler
+      scheduler,
+      inFlightJobs
     ),
-    schedule('updateCurrency', () => runCurrencyUpdate(dependencies), dependencies, scheduler),
-    schedule('deliverReminders', () => runReminderDelivery(dependencies), dependencies, scheduler),
+    schedule(
+      'updateCurrency',
+      () => runCurrencyUpdate(dependencies),
+      dependencies,
+      scheduler,
+      inFlightJobs
+    ),
+    schedule(
+      'deliverReminders',
+      () => runReminderDelivery(dependencies),
+      dependencies,
+      scheduler,
+      inFlightJobs
+    ),
   ]
 
   if (dependencies.healthcheck !== undefined) {
@@ -68,17 +99,17 @@ export function registerJobs(
         'healthcheck',
         () => runHealthcheck(healthcheck, dependencies.relay, dependencies.logger),
         dependencies,
-        scheduler
+        scheduler,
+        inFlightJobs
       )
     )
   }
 
+  let stopPromise: Promise<JobDrainResult> | undefined
   return {
-    stop() {
-      for (const task of tasks) {
-        task.stop()
-        void task.destroy()
-      }
+    stop(timeoutMs = DEFAULT_JOB_DRAIN_TIMEOUT_MS) {
+      stopPromise ??= stopAndDrainJobs(tasks, inFlightJobs, timeoutMs)
+      return stopPromise
     },
   }
 }
@@ -188,20 +219,21 @@ function schedule(
   name: JobName,
   task: () => void | Promise<void>,
   dependencies: Pick<JobDependencies, 'logger' | 'timezone'>,
-  scheduler: CronScheduler
+  scheduler: CronScheduler,
+  inFlightJobs: Set<InFlightJob>
 ): ScheduledTask {
   const expression = JOB_SCHEDULES[name]
   return scheduler.schedule(
     expression,
-    async () => {
-      try {
-        await task()
-      } catch (error) {
-        dependencies.logger.error(`cron job (${name}) に失敗しました`, {
-          expression,
-          error,
-        })
-      }
+    () => {
+      const execution = runJob(name, expression, task, dependencies.logger)
+      const inFlightJob = { name, execution }
+      inFlightJobs.add(inFlightJob)
+      void execution.then(
+        () => inFlightJobs.delete(inFlightJob),
+        () => inFlightJobs.delete(inFlightJob)
+      )
+      return execution
     },
     {
       timezone: dependencies.timezone,
@@ -209,6 +241,63 @@ function schedule(
       noOverlap: true,
     }
   )
+}
+
+async function runJob(
+  name: JobName,
+  expression: string,
+  task: () => void | Promise<void>,
+  logger: Logger
+): Promise<void> {
+  try {
+    await task()
+  } catch (error) {
+    logger.error(`cron job (${name}) に失敗しました`, {
+      expression,
+      error,
+    })
+  }
+}
+
+async function stopAndDrainJobs(
+  tasks: readonly ScheduledTask[],
+  inFlightJobs: Set<InFlightJob>,
+  timeoutMs: number
+): Promise<JobDrainResult> {
+  await Promise.all(tasks.map((task) => task.stop()))
+  const timedOutJobNames = await drainJobs(inFlightJobs, normalizeDrainTimeout(timeoutMs))
+  await Promise.all(tasks.map((task) => task.destroy()))
+  return { timedOutJobNames }
+}
+
+async function drainJobs(
+  inFlightJobs: Set<InFlightJob>,
+  timeoutMs: number
+): Promise<readonly JobName[]> {
+  if (inFlightJobs.size === 0) {
+    return []
+  }
+
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  const drained = Promise.allSettled(
+    [...inFlightJobs].map((inFlightJob) => inFlightJob.execution)
+  ).then(() => 'drained' as const)
+  const timedOut = new Promise<'timed-out'>((resolve) => {
+    timeout = setTimeout(() => resolve('timed-out'), timeoutMs)
+  })
+  const outcome = await Promise.race([drained, timedOut])
+  if (timeout !== undefined) {
+    clearTimeout(timeout)
+  }
+  if (outcome === 'drained') {
+    return []
+  }
+
+  return [...new Set([...inFlightJobs].map((inFlightJob) => inFlightJob.name))]
+}
+
+function normalizeDrainTimeout(timeoutMs: number): number {
+  return Number.isFinite(timeoutMs) && timeoutMs >= 0 ? timeoutMs : DEFAULT_JOB_DRAIN_TIMEOUT_MS
 }
 
 function startOfLocalDay(date: Date): Date {

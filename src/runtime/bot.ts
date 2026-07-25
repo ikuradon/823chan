@@ -49,8 +49,10 @@ export async function startBot(dependencies: BotDependencies): Promise<void> {
     memoryStore: dependencies.memoryStore,
     relay: dependencies.relay,
     jobs: {
-      stop() {
-        registeredJobs?.stop()
+      async stop(timeoutMs) {
+        return registeredJobs === undefined
+          ? { timedOutJobNames: [] }
+          : registeredJobs.stop(timeoutMs)
       },
     },
     ...(dependencies.keyValueStore === undefined

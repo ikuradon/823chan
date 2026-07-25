@@ -85,9 +85,11 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 - `bot.ts`: connect、state load、job／subscription登録、signal wiring
 - `subscriptions.ts`: 名前応答とcommand event処理
 - `jobs.ts`: ranking、state保存、currency、reminder、healthcheck
-- `shutdown.ts`: job停止、保存、relay／Redis closeを一度だけ行う
+- `shutdown.ts`: job停止とdrain、保存、relay／Redis closeを一度だけ行う
 
 cron jobはjob名、timezone、`noOverlap: true` を明示して登録し、非同期処理の完了まで次回実行を重複させない。失敗時はjob名とscheduleを含むlogを出力する。
+
+shutdownは新規jobを停止し、実行中jobを最大10秒drainしてから最終stateを保存し、relayとoptional serviceを閉じる。drainがtimeoutした場合は未完了job名を記録してcleanupを継続する。
 
 ## Relay connection lifecycle
 

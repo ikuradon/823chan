@@ -36,7 +36,12 @@ export function createShutdownController(dependencies: ShutdownDependencies): Sh
     shutdown(reason) {
       shutdownPromise ??= (async () => {
         dependencies.logger.info(`Botを終了します: ${reason}`)
-        dependencies.jobs.stop()
+        const { timedOutJobNames } = await dependencies.jobs.stop()
+        if (timedOutJobNames.length > 0) {
+          dependencies.logger.error('実行中のcron jobの終了待機がtimeoutしました', {
+            jobNames: timedOutJobNames,
+          })
+        }
         saveState()
         dependencies.relay.close()
         await dependencies.keyValueStore?.close()
