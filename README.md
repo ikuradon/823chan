@@ -1,2 +1,117 @@
 # やぶみちゃん
-やぶみちゃんのなかみ
+
+Nostr relay上で応答、天気、リマインダ、通貨換算、relay統計などを提供するBotです。
+
+## 必要環境
+
+- Node.js 24以降
+- pnpm 9.14.4
+- `bc`
+- strfry executableと参照対象のrelay database
+
+機能に応じて次のserviceも必要です。
+
+- Redis: passport、push通知設定
+- Meilisearch: note検索
+- Chevereto互換image host: ひまわり・雨雲画像
+- Sentry: error収集
+
+## Setup
+
+```sh
+corepack enable
+pnpm install --frozen-lockfile
+cp sample.env .env
+```
+
+`.env` の `PRIVATE_KEY_HEX` には64桁のhex秘密鍵を設定してください。source codeへ秘密鍵やAPI keyを記載しないでください。
+
+主なenvironment variable:
+
+| Key                | 用途                   | 必須条件                     |
+| ------------------ | ---------------------- | ---------------------------- |
+| `PRIVATE_KEY_HEX`  | BotのNostr秘密鍵       | 常に必須                     |
+| `RELAY_URL`        | 接続先relay            | 未指定時は `wss://yabu.me`   |
+| `ADMIN_HEX`        | rebootを許可する公開鍵 | rebootを使う場合             |
+| `MEMORY_FILE`      | state保存先            | 未指定時は `./memory.json`   |
+| `STRFRY_EXEC_PATH` | strfry executable      | relay統計を使う場合          |
+| `REDIS_URL`        | Redis接続先            | passport／push設定を使う場合 |
+| `MEILISEARCH_*`    | host、API key、index   | note検索を使う場合           |
+| `CHEVERETO_*`      | image host             | 衛星・雨雲画像を使う場合     |
+| `HEALTHCHECK_URL`  | 定期healthcheck先      | 任意                         |
+| `SENTRY_URL`       | Sentry DSN             | 任意                         |
+| `TZ`               | timezoneとcron基準     | 未指定時は `Asia/Tokyo`      |
+
+全項目は [sample.env](./sample.env) を参照してください。
+
+## 開発command
+
+```sh
+pnpm run dev
+pnpm run format
+pnpm run format:check
+pnpm run lint
+pnpm run typecheck
+pnpm run test
+pnpm run test:integration
+pnpm run build
+pnpm run check
+pnpm run start
+```
+
+- `dev`: TypeScript entrypointを直接起動
+- `check`: format、lint、typecheck、test、buildを順番に検証
+- `test:integration`: 実serviceへのread-only smoke test。通常の `check` には含まれない
+- `start`: build済みの `dist/app.js` をNode.jsで起動
+
+通常の変更では `pnpm run check` が成功することを完了条件にします。実relay、Redis、Meilisearch、strfry、外部HTTP APIを使う検証はunit testと分離してください。
+
+integration対象は `INTEGRATION_TARGETS` のcomma区切りで選択できます。
+
+```sh
+INTEGRATION_TARGETS=http,relay pnpm run test:integration
+```
+
+利用可能な値は `http`、`process`、`relay`、`meilisearch`、`redis`、`healthcheck` です。image uploadとrelay publishはdataを書き込むため、このsmoke testでは行いません。
+
+## Architecture
+
+現在の責務境界は [docs/current-architecture.md](./docs/current-architecture.md) に記載しています。
+
+```text
+app -> runtime / features / adapters
+runtime -> core / ports / features
+features -> core / ports / data
+adapters -> ports / core types
+```
+
+- `core`: state、command dispatch、clockなど外部I/Oに依存しない処理
+- `features`: command parse、use case、message formatting
+- `ports`: featureとruntimeが必要とするinterface
+- `adapters`: relay、file、HTTP、Redis、Meilisearch、strfry、`bc`
+- `runtime`: subscription、cron、shutdown、Bot lifecycle
+- `app.ts`: configとadapterを組み立てるcomposition root
+
+## Commandを追加する
+
+1. 対象の `src/features/<feature>/commands.ts` に `defineCommand` を使ったcommandを追加する
+2. 必要な外部I/Oは `ports` に目的を表すinterfaceを定義し、`adapters` で実装する
+3. `src/features/registry.ts` で実行順を明示する
+4. `help` に表示するcommandには `help` metadataを設定する
+5. parser、handler、重複match、利用者向けmessageのtestを追加する
+6. `pnpm run check` を実行する
+
+commandの実行順と `runWhenAlreadyHandled` は外部挙動です。既存commandとの重複matchを確認せず順序を変更しないでください。
+
+## State
+
+`memory.json` は従来互換の `[key, value][]` 形式で保存されます。schema versionがない既存dataはversion 0として読み込み、現行version 1へnormalizeされます。application内では次の型として扱います。
+
+```ts
+interface BotState {
+  system: SystemState
+  users: Map<string, UserState>
+}
+```
+
+保存はtemporary fileへのwriteとrenameでatomicに行います。既存fileを変更する場合は、legacy fixtureのload/save compatibility testを先に追加してください。

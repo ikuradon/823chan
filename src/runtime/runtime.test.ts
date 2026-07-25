@@ -1,0 +1,319 @@
+import assert from 'node:assert/strict'
+import { getUnixTime, subDays, subSeconds } from 'date-fns'
+import { describe, it } from 'node:test'
+import type { Event } from 'nostr-tools/core'
+import type { Filter } from 'nostr-tools/filter'
+
+import { defineCommand } from '@/core/command.js'
+import { createDefaultSystemState } from '@/core/state.js'
+import {
+  JOB_SCHEDULES,
+  runCurrencyUpdate,
+  runDailyRanking,
+  runReminderDelivery,
+} from '@/runtime/jobs.js'
+import { startBot } from '@/runtime/bot.js'
+import { createShutdownController } from '@/runtime/shutdown.js'
+import { registerSubscriptions } from '@/runtime/subscriptions.js'
+import type { RelayClient, RelaySubscriptionHandlers } from '@/ports/relay-client.js'
+
+describe('runtime subscriptions', () => {
+  it('filter、command dispatch、EOSEを明示的に配線する', async () => {
+    const relay = new FakeRelay()
+    const replies: string[] = []
+    const posts: string[] = []
+    const state = {
+      system: createDefaultSystemState(),
+      users: new Map(),
+    }
+    registerSubscriptions({
+      relay,
+      publisher: {
+        reply: async (content) => {
+          replies.push(content)
+        },
+        post: async (content) => {
+          posts.push(content)
+        },
+        reaction: async () => undefined,
+      },
+      commands: [
+        defineCommand({
+          name: 'ping',
+          match: (content) => content.match(/\bping\b/i),
+          handle: async (context) => {
+            await context.reply('pong!')
+            return 'handled'
+          },
+        }),
+      ],
+      state,
+      clock: {
+        now: () => new Date(1_000_000),
+        unixTime: () => 1_000,
+      },
+      random: { next: () => 0.5 },
+      logger: { info: () => undefined, error: () => undefined },
+      botPublicKey: 'bot',
+      startedAtUnixTime: 990,
+      requestShutdown: () => undefined,
+    })
+
+    assert.deepEqual(relay.subscriptions[0]?.filters, [{ kinds: [1, 42], since: 1_000 }])
+    assert.deepEqual(relay.subscriptions[1]?.filters, [
+      { kinds: [1, 42], '#p': ['bot'], since: 1_000 },
+    ])
+
+    await relay.subscriptions[0]?.handlers.onEvent(event({ content: '823' }))
+    await relay.subscriptions[1]?.handlers.onEvent(event({ content: 'ping' }))
+    await relay.subscriptions[1]?.handlers.onEndOfStoredEvents?.()
+
+    assert.deepEqual(replies, ['pong!'])
+    assert.deepEqual(posts, ['👋', '準備完了！\nduration: 10sec.'])
+    assert.equal(state.users.has('author'), true)
+  })
+})
+
+describe('runtime jobs', () => {
+  it('scheduleを固定する', () => {
+    assert.deepEqual(JOB_SCHEDULES, {
+      dailyRanking: '0 0 * * *',
+      saveMemory: '*/5 * * * *',
+      updateCurrency: '*/5 * * * *',
+      deliverReminders: '*/30 * * * * *',
+      healthcheck: '* * * * *',
+    })
+  })
+
+  it('currency rateを同一時刻で更新する', async () => {
+    const state = { system: createDefaultSystemState(), users: new Map() }
+    await runCurrencyUpdate({
+      state,
+      clock: { now: () => new Date(2_000_000), unixTime: () => 2_000 },
+      currencyRates: {
+        getRates: async () => ({ btc2usd: 1, btc2jpy: 2, usd2jpy: 3 }),
+      },
+    })
+    assert.deepEqual(state.system.currencyData, {
+      updateAt: 2_000,
+      btc2usd: 1,
+      btc2jpy: 2,
+      usd2jpy: 3,
+    })
+  })
+
+  it('期限到来reminderだけを送信して除去する', async () => {
+    const state = { system: createDefaultSystemState(), users: new Map() }
+    state.system.reminderList = [
+      {
+        remindAt: 1_000,
+        eventId: 'due',
+        eventPubkey: 'author',
+        eventKind: 1,
+        eventTags: [],
+        content: 'message',
+      },
+      {
+        remindAt: 3_000,
+        eventId: 'future',
+        eventPubkey: 'author',
+        eventKind: 1,
+        eventTags: [],
+        content: '',
+      },
+    ]
+    const replies: string[] = []
+
+    await runReminderDelivery({
+      state,
+      clock: { now: () => new Date(2_000), unixTime: () => 2 },
+      publisher: {
+        reply: async (content) => {
+          replies.push(content)
+        },
+        post: async () => undefined,
+        reaction: async () => undefined,
+      },
+    })
+
+    assert.deepEqual(replies, ['((🔔)) message'])
+    assert.deepEqual(
+      state.system.reminderList.map((reminder) => reminder.eventId),
+      ['future']
+    )
+  })
+
+  it('3種類の日次rankingをpublishする', async () => {
+    const posts: string[] = []
+    const filters: Filter[] = []
+    const events = [1, 6, 7].map((kind, index) =>
+      event({ kind, pubkey: String(index + 1).padStart(64, '0') })
+    )
+    const currentDay = new Date(2026, 6, 25)
+    await runDailyRanking({
+      clock: {
+        now: () => new Date(2026, 6, 25, 12),
+        unixTime: () => 0,
+      },
+      relayQuery: {
+        scan: async (filter) => {
+          filters.push(filter)
+          return events
+        },
+        count: async () => 0,
+        metadata: async () => null,
+      },
+      publisher: {
+        reply: async () => undefined,
+        post: async (content) => {
+          posts.push(content)
+        },
+        reaction: async () => undefined,
+      },
+    })
+
+    assert.deepEqual(filters, [
+      {
+        kinds: [1, 6, 7],
+        since: getUnixTime(subDays(currentDay, 1)),
+        until: getUnixTime(subSeconds(currentDay, 1)),
+      },
+    ])
+    assert.equal(posts.length, 3)
+    assert.match(posts[0] ?? '', /ノート\(kind: 1\)ランキング/)
+    assert.match(posts[2] ?? '', /リアクション\(kind: 7\)ランキング/)
+  })
+})
+
+describe('shutdown', () => {
+  it('並行して呼ばれても保存とcloseを一度だけ実行する', async () => {
+    const calls: string[] = []
+    const controller = createShutdownController({
+      state: { system: createDefaultSystemState(), users: new Map() },
+      memoryStore: {
+        load: () => {
+          throw new Error('not used')
+        },
+        save: () => {
+          calls.push('save')
+        },
+      },
+      relay: {
+        connect: async () => undefined,
+        publish: async () => 'ok',
+        subscribe: () => undefined,
+        close: () => {
+          calls.push('relay.close')
+        },
+      },
+      jobs: {
+        stop: () => {
+          calls.push('jobs.stop')
+        },
+      },
+      keyValueStore: {
+        set: async () => undefined,
+        close: async () => {
+          calls.push('store.close')
+        },
+      },
+      logger: { info: () => undefined, error: () => undefined },
+    })
+
+    await Promise.all([controller.shutdown('first'), controller.shutdown('second')])
+    controller.saveState()
+
+    assert.deepEqual(calls, ['jobs.stop', 'save', 'relay.close', 'store.close'])
+  })
+
+  it('起動途中の失敗でも同じcleanup pathを使う', async () => {
+    const calls: string[] = []
+    await assert.rejects(
+      startBot({
+        relay: {
+          connect: async () => {
+            calls.push('connect')
+          },
+          publish: async () => 'ok',
+          subscribe: () => {
+            throw new Error('subscribe failed')
+          },
+          close: () => {
+            calls.push('relay.close')
+          },
+        },
+        publisher: {
+          reply: async () => undefined,
+          post: async () => undefined,
+          reaction: async () => undefined,
+        },
+        commands: [],
+        memoryStore: {
+          load: () => ({ system: createDefaultSystemState(), users: new Map() }),
+          save: () => {
+            calls.push('save')
+          },
+        },
+        relayQuery: {
+          scan: async () => [],
+          count: async () => 0,
+          metadata: async () => null,
+        },
+        currencyRates: {
+          getRates: async () => ({ btc2usd: 0, btc2jpy: 0, usd2jpy: 0 }),
+        },
+        keyValueStore: {
+          set: async () => undefined,
+          close: async () => {
+            calls.push('store.close')
+          },
+        },
+        clock: {
+          now: () => new Date('2026-07-25T00:00:00+09:00'),
+          unixTime: () => 1,
+        },
+        random: { next: () => 0.5 },
+        logger: { info: () => undefined, error: () => undefined },
+        botPublicKey: 'bot',
+        timezone: 'Asia/Tokyo',
+      }),
+      /subscribe failed/
+    )
+
+    assert.deepEqual(calls, ['connect', 'save', 'relay.close', 'store.close'])
+  })
+})
+
+class FakeRelay implements RelayClient {
+  readonly subscriptions: Array<{
+    filters: readonly Filter[]
+    handlers: RelaySubscriptionHandlers
+  }> = []
+
+  connect(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  publish(): Promise<string> {
+    return Promise.resolve('ok')
+  }
+
+  subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): void {
+    this.subscriptions.push({ filters, handlers })
+  }
+
+  close(): void {}
+}
+
+function event(overrides: Partial<Event>): Event {
+  return {
+    id: 'event-id',
+    pubkey: 'author',
+    kind: 1,
+    content: 'content',
+    tags: [],
+    created_at: 1_000,
+    sig: 'signature',
+    ...overrides,
+  }
+}

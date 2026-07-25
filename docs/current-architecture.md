@@ -1,0 +1,118 @@
+# Current Architecture
+
+更新日: 2026-07-25
+
+## 概要
+
+Botはcomposition root、runtime、feature、port、adapter、coreに分かれている。依存方向は内側のinterfaceへ向け、feature logicからtransportやstorageの実装詳細を参照しない。
+
+```text
+src/app.ts
+  |
+  +-- config/environment.ts
+  +-- adapters/*
+  +-- features/registry.ts
+  `-- runtime/bot.ts
+         |
+         +-- runtime/subscriptions.ts
+         +-- runtime/jobs.ts
+         `-- runtime/shutdown.ts
+
+features/* -> core/* + ports/* + data/*
+adapters/* -> ports/* + external libraries
+```
+
+## Module境界
+
+### `src/app.ts`
+
+- environmentを検証する
+- private key、HTTP client、relay、storageなどのconcrete adapterを構築する
+- command registryを構築する
+- `startBot` を呼ぶ
+
+importしただけではBotの起動、network接続、file writeを行わない。
+
+### `src/core`
+
+- `command.ts`: `CommandDefinition`、typed match、`CommandContext`
+- `dispatcher.ts`: registry順序と `runWhenAlreadyHandled` の適用
+- `state.ts`: `BotState` とlegacy dataのnormalize
+- `clock.ts`、`random.ts`: 時刻と乱数の差し替え境界
+
+外部I/O libraryをimportしない。
+
+### `src/features`
+
+- `basic`: ping、dice、reaction、count、login bonus、time、help、unknown
+- `currency`: 通貨parse、換算、message
+- `reminder`: 登録、一覧、削除
+- `weather`: location、forecast、map、himawari、radarのmessage
+- `search`: calculator、note検索
+- `relay-stats`: info、status、ranking
+- `access`: passport、push設定、reboot
+- `registry.ts`: 27 commandの実行順
+
+commandはconcrete `axios`、`Redis`、`MeiliSearch`、`fs`、`child_process`、`Relay` をimportしない。必要なI/Oはfactory引数としてportを受け取る。
+
+### `src/ports`
+
+- `Publisher`: reply、post、reaction
+- `RelayClient`: connect、publish、subscribe、close
+- `MemoryStore`: `BotState` のload/save
+- `RelayQuery`: strfry scan/count/metadata
+- external service interfaces: weather、currency、search、Redis相当のkey/valueなど
+
+portは利用側の目的に合わせ、外部library固有のresponse型を公開しない。
+
+### `src/adapters`
+
+- `nostr-relay.ts`、`nostr-publisher.ts`: Nostr transport
+- `file-memory-store.ts`: legacy形式の読込、normalize、atomic save
+- `strfry.ts`、`bc-calculator.ts`: timeout付き非同期process実行
+- `redis.ts`、`meilisearch.ts`: optional service
+- `http/*`: external API responseのvalidationとDTO変換
+
+外部responseはadapter境界で `unknown` として受け、必要なfieldを検証する。
+
+### `src/runtime`
+
+- `bot.ts`: connect、state load、job／subscription登録、signal wiring
+- `subscriptions.ts`: 名前応答とcommand event処理
+- `jobs.ts`: ranking、state保存、currency、reminder、healthcheck
+- `shutdown.ts`: job停止、保存、relay／Redis closeを一度だけ行う
+
+## State ownership
+
+`BotState` はruntimeが所有し、command contextへ対象の `SystemState` と `UserState` を渡す。永続化形式に存在する特殊key `"_"` は `FileMemoryStore` の外へ漏らさない。schema versionがないlegacy dataはversion 0として読み込み、現行version 1へnormalizeする。未来versionはdata破損を避けるため起動時に拒否する。
+
+```text
+BotState
+  system: SystemState
+  users: Map<pubkey, UserState>
+```
+
+command処理後は同じ `UserState` をusers mapへ戻す。cron jobは `SystemState` のcurrency、reminder、cacheを更新する。
+
+## Command dispatch
+
+`defineCommand` はfeature固有のtyped match結果をclosureへ閉じ、registryから型消去された安全な `CommandDefinition` を返す。
+
+dispatcherは次の順で処理する。
+
+1. registry順に `match(content)` を評価
+2. 未matchなら次へ進む
+3. 既に処理済みで `runWhenAlreadyHandled` がfalseならskip
+4. handlerの `handled`／`skipped` で現在のoutcomeを更新
+5. 最終outcomeが `skipped` の場合だけunknown handlerを実行
+
+このoutcome更新は旧 `wFlag` の挙動を維持するため、後続commandの `skipped` で上書きされる。
+
+## Test strategy
+
+- core／feature: fake clock、random、portでpure logicとmessageを検証
+- adapter: success、empty、invalid response、process／HTTP errorを検証
+- runtime: fake relay、publisher、memory storeでfilter、job、shutdownを検証
+- integration: 実relay、Redis、Meilisearch、strfry、外部HTTP APIはopt-inで実施
+
+通常の品質ゲートは `pnpm run check` とする。

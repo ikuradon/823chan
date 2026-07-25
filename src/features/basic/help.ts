@@ -1,0 +1,44 @@
+import { defineCommand, type CommandContext, type CommandDefinition } from '@/core/command.js'
+import { randomItem } from '@/core/random.js'
+import { greetingMessage } from '@/features/basic/commands.js'
+
+export function createHelpCommand(
+  getCommands: () => readonly CommandDefinition[]
+): CommandDefinition {
+  return defineCommand({
+    name: 'help',
+    runWhenAlreadyHandled: false,
+    help: {
+      usage: 'help|ヘルプ|へるぷ',
+      description: 'このメッセージを表示します！',
+    },
+    match: (content) => content.match(/(\bhelp\b|ヘルプ|へるぷ)/i),
+    handle: async (context) => {
+      await context.reply(formatHelp(context, getCommands()))
+      return 'handled'
+    },
+  })
+}
+
+export async function handleUnknownCommand(context: CommandContext): Promise<void> {
+  if (context.clock.unixTime() - context.user.failedTimer >= 5 * 60) {
+    const message = `${randomItem(context.random, ['知らない', 'わからない', 'コマンド合ってる？'])}${randomItem(
+      context.random,
+      ['…', '！', '']
+    )}`
+    await context.reply(message)
+  }
+  context.user.failedTimer = context.clock.unixTime()
+}
+
+export function formatHelp(
+  context: Pick<CommandContext, 'clock'>,
+  commands: readonly CommandDefinition[]
+): string {
+  const entries = commands.flatMap((command) => (command.help === undefined ? [] : [command.help]))
+  return [
+    `${greetingMessage(context.clock.now())} やぶみちゃんです！`,
+    '現在は出来ることは以下の通りです！',
+    ...entries.map((entry) => `(${entry.usage}) : ${entry.description}`),
+  ].join('\n')
+}

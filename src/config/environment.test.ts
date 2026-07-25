@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { describe, it } from 'node:test'
+
+import { CONFIG_ENV_KEYS, loadConfig } from '@/config/environment.js'
+
+const privateKeyHex = '01'.repeat(32)
+
+describe('loadConfig', () => {
+  it('default値とoptional serviceを型付けする', () => {
+    const config = loadConfig({ PRIVATE_KEY_HEX: privateKeyHex })
+
+    assert.equal(config.relayUrl, 'wss://yabu.me')
+    assert.equal(config.meilisearch.host, 'http://meilisearch:7700')
+    assert.equal(config.meilisearch.index, 'events')
+    assert.equal(config.redisUrl, undefined)
+    assert.equal(config.timezone, 'Asia/Tokyo')
+  })
+
+  it('秘密鍵が欠けている場合は起動前に失敗する', () => {
+    assert.throws(() => loadConfig({}), /PRIVATE_KEY_HEX/)
+  })
+
+  it('relay URLのprotocolを検証する', () => {
+    assert.throws(
+      () => loadConfig({ PRIVATE_KEY_HEX: privateKeyHex, RELAY_URL: 'https://example.com' }),
+      /protocol/
+    )
+  })
+
+  it('optional URLの空文字をundefinedとして扱う', () => {
+    const config = loadConfig({
+      PRIVATE_KEY_HEX: privateKeyHex,
+      REDIS_URL: '',
+      HEALTHCHECK_URL: ' ',
+    })
+
+    assert.equal(config.redisUrl, undefined)
+    assert.equal(config.healthcheckUrl, undefined)
+  })
+
+  it('sample.envに全config keyが記載されている', () => {
+    const sample = readFileSync(new URL('../../sample.env', import.meta.url), 'utf8')
+    const keys = sample
+      .split(/\r?\n/)
+      .map((line) => line.match(/^([A-Z][A-Z0-9_]*)=/)?.[1])
+      .filter((key): key is string => key !== undefined)
+
+    assert.deepEqual(new Set(keys), new Set(CONFIG_ENV_KEYS))
+  })
+})
