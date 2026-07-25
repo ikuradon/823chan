@@ -1,6 +1,7 @@
 import type { Event } from 'nostr-tools/core'
 
 import type { RelayTransport } from '@/adapters/nostr-relay.js'
+import { RelayPublishError } from '@/ports/relay-client.js'
 
 const DEFAULT_PUBLISH_QUEUE_LIMIT = 100
 const DEFAULT_PUBLISH_TTL_MS = 60_000
@@ -21,6 +22,7 @@ interface QueuedPublish {
   expiresAt: number
   timeout: ReturnType<typeof setTimeout>
   settled: boolean
+  lastFailure?: unknown
 }
 
 export class RelayPublishQueue {
@@ -55,10 +57,12 @@ export class RelayPublishQueue {
 
   publish(event: Event): Promise<string> {
     if (this.closed) {
-      return Promise.reject(new Error('リレー接続は終了しています'))
+      return Promise.reject(new RelayPublishError('client-closed', 'リレー接続は終了しています'))
     }
     if (this.size >= this.publishQueueLimit) {
-      return Promise.reject(new Error('リレーのpublish queueが上限に達しました'))
+      return Promise.reject(
+        new RelayPublishError('queue-full', 'リレーのpublish queueが上限に達しました')
+      )
     }
 
     return new Promise<string>((resolve, reject) => {
@@ -103,12 +107,15 @@ export class RelayPublishQueue {
     }
     this.closed = true
     this.clearRetryTimer()
+    const publishError = new RelayPublishError('client-closed', error.message, {
+      cause: error,
+    })
     for (const entry of [...this.queue]) {
-      this.reject(entry, error)
+      this.reject(entry, publishError)
     }
     this.queue.splice(0)
     if (this.activePublish !== undefined) {
-      this.reject(this.activePublish, error)
+      this.reject(this.activePublish, publishError)
     }
   }
 
@@ -127,7 +134,7 @@ export class RelayPublishQueue {
         continue
       }
       if (entry.expiresAt <= this.now()) {
-        this.reject(entry, new Error('リレーへのpublish待機が期限切れになりました'))
+        this.reject(entry, createExpirationError(entry))
         continue
       }
 
@@ -141,6 +148,7 @@ export class RelayPublishQueue {
         } else if (isDuplicatePublish(error)) {
           this.resolve(entry, error instanceof Error ? error.message : 'duplicate')
         } else if (this.isTransientFailure(relay, error)) {
+          entry.lastFailure = error
           this.activePublish = undefined
           this.queue.unshift(entry)
           if (this.getConnectedRelay() === relay) {
@@ -148,7 +156,13 @@ export class RelayPublishQueue {
           }
           return
         } else {
-          this.reject(entry, toError(error))
+          const cause = toError(error)
+          this.reject(
+            entry,
+            new RelayPublishError('relay-rejected', cause.message, {
+              cause,
+            })
+          )
         }
       } finally {
         if (this.activePublish === entry) {
@@ -162,8 +176,14 @@ export class RelayPublishQueue {
     if (!relay.connected || this.getConnectedRelay() !== relay) {
       return true
     }
+    const code = getErrorCode(error)
+    if (code !== undefined && TRANSIENT_NETWORK_ERROR_CODES.has(code)) {
+      return true
+    }
     const message = error instanceof Error ? error.message : String(error)
-    return /timed out|closed connection|connection closed|websocket/i.test(message)
+    return /timed?\s*out|closed connection|connection closed|websocket|socket hang up|network error/i.test(
+      message
+    )
   }
 
   private scheduleRetry(): void {
@@ -184,7 +204,7 @@ export class RelayPublishQueue {
     if (queueIndex >= 0) {
       this.queue.splice(queueIndex, 1)
     }
-    this.reject(entry, new Error('リレーへのpublish待機が期限切れになりました'))
+    this.reject(entry, createExpirationError(entry))
   }
 
   private resolve(entry: QueuedPublish, reason: string): void {
@@ -228,6 +248,40 @@ function normalizePositiveInteger(value: number | undefined, fallback: number): 
 function isDuplicatePublish(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return /^duplicate:/i.test(message)
+}
+
+const TRANSIENT_NETWORK_ERROR_CODES = new Set([
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EHOSTDOWN',
+  'EHOSTUNREACH',
+  'ENETDOWN',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EPIPE',
+  'ETIMEDOUT',
+  'ERR_NETWORK',
+  'ERR_SOCKET_CLOSED',
+  'UND_ERR_CONNECT_TIMEOUT',
+])
+
+function getErrorCode(error: unknown): string | undefined {
+  if (
+    typeof error !== 'object' ||
+    error === null ||
+    !('code' in error) ||
+    typeof error.code !== 'string'
+  ) {
+    return undefined
+  }
+  return error.code.toUpperCase()
+}
+
+function createExpirationError(entry: QueuedPublish): RelayPublishError {
+  return new RelayPublishError('queue-expired', 'リレーへのpublish待機が期限切れになりました', {
+    ...(entry.lastFailure === undefined ? {} : { cause: entry.lastFailure }),
+  })
 }
 
 function toError(error: unknown): Error {

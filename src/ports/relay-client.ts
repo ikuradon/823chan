@@ -21,6 +21,26 @@ export interface RelaySubscription {
   close(): void
 }
 
+export type RelayPublishErrorCode =
+  | 'client-closed'
+  | 'queue-full'
+  | 'queue-expired'
+  | 'relay-rejected'
+
+export class RelayPublishError extends Error {
+  readonly retryable: boolean
+
+  constructor(
+    readonly code: RelayPublishErrorCode,
+    message: string,
+    options?: ErrorOptions
+  ) {
+    super(message, options)
+    this.name = 'RelayPublishError'
+    this.retryable = code === 'queue-full' || code === 'queue-expired'
+  }
+}
+
 export interface RelayClient {
   connect(): Promise<void>
   getStatus(): RelayStatus

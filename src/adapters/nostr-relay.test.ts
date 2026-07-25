@@ -8,6 +8,7 @@ import {
   type RelayTransport,
   type RelayTransportSubscription,
 } from '@/adapters/nostr-relay.js'
+import { RelayPublishError, type RelayPublishErrorCode } from '@/ports/relay-client.js'
 
 const event: Event = {
   id: 'event-id',
@@ -183,16 +184,48 @@ describe('NostrRelayClient', () => {
     })
     const queued = relay.publish(event)
 
-    await assert.rejects(relay.publish({ ...event, id: 'second' }), /queueが上限/)
+    const queueFullError = await expectPublishError(
+      relay.publish({ ...event, id: 'second' }),
+      'queue-full',
+      true
+    )
+    assert.match(queueFullError.message, /queueが上限/)
+
     relay.close()
-    await assert.rejects(queued, /リレー接続を終了/)
+    const closedError = await expectPublishError(queued, 'client-closed', false)
+    assert.match(closedError.message, /リレー接続を終了/)
+    await expectPublishError(relay.publish({ ...event, id: 'after-close' }), 'client-closed', false)
     assert.equal(relay.getStatus().publishQueueSize, 0)
+  })
+
+  it('OSの一時的なnetwork error codeをretryする', async () => {
+    for (const code of ['ECONNRESET', 'EPIPE', 'ETIMEDOUT']) {
+      const transport = new FakeRelayTransport()
+      let attempts = 0
+      transport.publishImplementation = async () => {
+        attempts += 1
+        if (attempts === 1) {
+          throw Object.assign(new Error('write failed'), { code })
+        }
+        return 'ok'
+      }
+      const relay = new NostrRelayClient('wss://example.com', {
+        transportFactory: () => transport,
+        publishRetryDelayMs: 0,
+      })
+
+      await relay.connect()
+      assert.equal(await relay.publish(event), 'ok')
+      assert.equal(attempts, 2)
+      relay.close()
+    }
   })
 
   it('明示的なpublish拒否をretryしない', async () => {
     const transport = new FakeRelayTransport()
+    const rejection = new Error('blocked: policy')
     transport.publishImplementation = async () => {
-      throw new Error('blocked: policy')
+      throw rejection
     }
     const relay = new NostrRelayClient('wss://example.com', {
       transportFactory: () => transport,
@@ -200,8 +233,10 @@ describe('NostrRelayClient', () => {
     })
 
     await relay.connect()
-    await assert.rejects(relay.publish(event), /blocked: policy/)
+    const error = await expectPublishError(relay.publish(event), 'relay-rejected', false)
 
+    assert.match(error.message, /blocked: policy/)
+    assert.equal(error.cause, rejection)
     assert.equal(transport.publishedEvents.length, 1)
     relay.close()
   })
@@ -211,8 +246,31 @@ describe('NostrRelayClient', () => {
       publishTtlMs: 5,
     })
 
-    await assert.rejects(relay.publish(event), /期限切れ/)
+    const error = await expectPublishError(relay.publish(event), 'queue-expired', true)
+
+    assert.match(error.message, /期限切れ/)
     assert.equal(relay.getStatus().publishQueueSize, 0)
+    relay.close()
+  })
+
+  it('network retryの期限切れに最後のtransport errorを保持する', async () => {
+    const transport = new FakeRelayTransport()
+    const networkError = Object.assign(new Error('write failed'), {
+      code: 'ECONNRESET',
+    })
+    transport.publishImplementation = async () => {
+      throw networkError
+    }
+    const relay = new NostrRelayClient('wss://example.com', {
+      transportFactory: () => transport,
+      publishRetryDelayMs: 100,
+      publishTtlMs: 5,
+    })
+
+    await relay.connect()
+    const error = await expectPublishError(relay.publish(event), 'queue-expired', true)
+
+    assert.equal(error.cause, networkError)
     relay.close()
   })
 
@@ -310,4 +368,21 @@ async function waitFor(condition: () => boolean): Promise<void> {
     await flushPromises()
   }
   throw new Error('condition was not met')
+}
+
+async function expectPublishError(
+  promise: Promise<unknown>,
+  code: RelayPublishErrorCode,
+  retryable: boolean
+): Promise<RelayPublishError> {
+  let received: RelayPublishError | undefined
+  await assert.rejects(promise, (error: unknown) => {
+    assert.ok(error instanceof RelayPublishError)
+    received = error
+    return true
+  })
+  assert.ok(received)
+  assert.equal(received.code, code)
+  assert.equal(received.retryable, retryable)
+  return received
 }

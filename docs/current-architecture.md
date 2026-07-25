@@ -59,6 +59,7 @@ commandはconcrete `axios`、`Redis`、`MeiliSearch`、`fs`、`child_process`、
 
 - `Publisher`: reply、post、reaction
 - `RelayClient`: connect、接続状態、publish、subscribe、close
+- `RelayPublishError`: client終了、queue満杯／期限切れ、relay拒否のcode、retry可否、元cause
 - `MemoryStore`: `BotState` のload/save
 - `RelayQuery`: strfry scan/count/metadata
 - external service interfaces: weather、currency、search、Redis相当のkey/valueなど
@@ -102,6 +103,7 @@ shutdownは新規jobを停止し、実行中jobを最大10秒drainしてから�
 - subscriptionは再接続時に直近60秒を上限として5秒overlapし、event IDをTTL付きでdedupeする
 - 切断中publishはmemory上の上限100件、TTL 60秒のqueueで保持する
 - transport errorとtimeoutだけ同じ署名済みeventをretryし、relayの明示的な拒否はcallerへ返す
+- publishの一時障害は接続状態、OS／network error code、message fallbackの順に分類する
 - healthcheckはrelayが`connected`の場合だけ成功pingを送信する
 
 subscriptionのEOSEは再接続ごとに発生し得るため、利用者向けの「準備完了」投稿はruntime側で初回の一度だけに制限する。
