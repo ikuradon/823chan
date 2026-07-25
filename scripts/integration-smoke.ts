@@ -1,4 +1,3 @@
-import { BcCalculator } from '@/adapters/bc-calculator.js'
 import { MempoolBlockHeightProvider } from '@/adapters/http/block-height.js'
 import { createHttpClient } from '@/adapters/http/client.js'
 import { CoinGeckoCurrencyRateProvider } from '@/adapters/http/currency-rates.js'
@@ -27,9 +26,8 @@ if (targets.has('http')) {
 }
 
 if (targets.has('process')) {
-  const calculation = await new BcCalculator().calculate('1+1')
   const eventCount = await new StrfryRelayQuery(config.strfryExecutable).count({})
-  console.log('Process adapters OK', { calculation, eventCount })
+  console.log('Process adapters OK', { eventCount })
 }
 
 if (targets.has('relay')) {

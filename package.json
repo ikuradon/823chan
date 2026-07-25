@@ -25,6 +25,7 @@
     "axios": "^1.13.2",
     "chrono-node": "^2.9.0",
     "date-fns": "^4.1.0",
+    "decimal.js": "^10.6.0",
     "dotenv": "^17.2.3",
     "ioredis": "^5.8.2",
     "meilisearch": "^0.54.0",

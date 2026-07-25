@@ -6,7 +6,6 @@ Nostr relay上で応答、天気、リマインダ、通貨換算、relay統計�
 
 - Node.js 24以降
 - pnpm 9.14.4
-- `bc`
 - strfry executableと参照対象のrelay database
 
 機能に応じて次のserviceも必要です。
@@ -74,6 +73,22 @@ INTEGRATION_TARGETS=http,relay pnpm run test:integration
 
 利用可能な値は `http`、`process`、`relay`、`meilisearch`、`redis`、`healthcheck` です。image uploadとrelay publishはdataを書き込むため、このsmoke testでは行いません。
 
+## 電卓
+
+`calc <式>` は外部processを使わず、application内で式をparseして計算します。小数演算は40桁の精度で行います。
+
+- 演算子: `+`、`-`、`*`、`/`、`%`、`^`、`**`、`!`
+- 定数: `pi`／`π`、`e`、`tau`、`phi`
+- 基本関数: `abs`、`sqrt`、`cbrt`、`pow`、`factorial`
+- 三角関数: `sin`、`cos`、`tan`、`asin`、`acos`、`atan`、`atan2`
+- 双曲線関数: `sinh`、`cosh`、`tanh`、`asinh`、`acosh`、`atanh`
+- 指数・対数: `exp`、`ln`、`log`、`log10`、`log2`
+- 丸め: `floor`、`ceil`、`trunc`、`round`
+- 集約など: `min`、`max`、`sum`、`avg`、`hypot`、`clamp`、`sign`
+- 変換: `rad`、`deg`、`percent`、`mod`
+
+三角関数の角度はradianです。`rad(180)` と `deg(pi)` でdegreeとの変換ができます。`bc -l` で使われていた `s`、`c`、`a`、`l`、`e` も、それぞれ `sin`、`cos`、`atan`、`ln`、`exp` のaliasとして利用できます。
+
 ## Architecture
 
 現在の責務境界は [docs/current-architecture.md](./docs/current-architecture.md) に記載しています。
@@ -88,7 +103,7 @@ adapters -> ports / core types
 - `core`: state、command dispatch、clockなど外部I/Oに依存しない処理
 - `features`: command parse、use case、message formatting
 - `ports`: featureとruntimeが必要とするinterface
-- `adapters`: relay、file、HTTP、Redis、Meilisearch、strfry、`bc`
+- `adapters`: relay、file、HTTP、Redis、Meilisearch、strfry、内部式calculator
 - `runtime`: subscription、cron、shutdown、Bot lifecycle
 - `app.ts`: configとadapterを組み立てるcomposition root
 

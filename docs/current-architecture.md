@@ -48,7 +48,7 @@ importしただけではBotの起動、network接続、file writeを行わない
 - `currency`: 通貨parse、換算、message
 - `reminder`: 登録、一覧、削除
 - `weather`: location、forecast、map、himawari、radarのmessage
-- `search`: calculator、note検索
+- `search`: calculator command、note検索
 - `relay-stats`: info、status、ranking
 - `access`: passport、push設定、reboot
 - `registry.ts`: 27 commandの実行順
@@ -69,7 +69,8 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 
 - `nostr-relay.ts`、`nostr-publisher.ts`: Nostr transport
 - `file-memory-store.ts`: legacy形式の読込、normalize、atomic save
-- `strfry.ts`、`bc-calculator.ts`: timeout付き非同期process実行
+- `strfry.ts`: timeout付き非同期process実行
+- `expression-calculator.ts`: tokenize、式parse、任意精度decimal計算
 - `redis.ts`、`meilisearch.ts`: optional service
 - `http/*`: external API responseのvalidationとDTO変換
 
@@ -111,7 +112,7 @@ dispatcherは次の順で処理する。
 ## Test strategy
 
 - core／feature: fake clock、random、portでpure logicとmessageを検証
-- adapter: success、empty、invalid response、process／HTTP errorを検証
+- adapter: calculatorの演算・構文・上限、外部serviceのsuccess、empty、invalid response、process／HTTP errorを検証
 - runtime: fake relay、publisher、memory storeでfilter、job、shutdownを検証
 - integration: 実relay、Redis、Meilisearch、strfry、外部HTTP APIはopt-inで実施
 

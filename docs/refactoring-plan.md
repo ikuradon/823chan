@@ -25,7 +25,7 @@
   - Nostr event の生成、署名、publish
   - relay subscription と command dispatch
   - 27 個の command 定義と handler
-  - Redis、Meilisearch、strfry、`bc`、複数 HTTP API へのアクセス
+  - Redis、Meilisearch、strfry、複数 HTTP API へのアクセス
   - `memory.json` の同期 read/write
   - 5 種類の cron schedule
   - signal handling と process 終了
@@ -80,7 +80,7 @@
 9. Redis key、Meilisearch index、strfry filter
 10. signal 受信時と定期保存時の永続化タイミング
 
-実 network、relay、Redis、strfry、`bc` を使う test は通常の unit test に含めず、adapter の smoke test として分離する。
+実 network、relay、Redis、strfry を使う test は通常の unit test に含めず、adapter の smoke test として分離する。
 
 ## 4. 目標構造
 
@@ -117,7 +117,7 @@ src/
     nostr-relay.ts
     file-memory-store.ts
     strfry.ts
-    bc-calculator.ts
+    expression-calculator.ts
     redis.ts
     meilisearch.ts
     http/
@@ -259,7 +259,7 @@ type CommandOutcome = 'handled' | 'skipped'
 1. Nostr publish と event 作成を `Publisher` と event factory に分ける
 2. `fs` 操作を `FileMemoryStore` に移し、read、normalize、save を集約する
 3. strfry の scan、count、metadata 取得を typed `RelayQuery` port にまとめる
-4. `bc` 実行を `Calculator` port に移す
+4. calculatorを `Calculator` port に分離し、内部の式parserへ差し替え可能にする
 5. geocoding、JMA、CoinGecko、image host、Meilisearch、Redis を adapter ごとに分離する
 6. 外部 response は adapter 境界で必要最小限の DTO と runtime guard に変換し、feature 内へ `any` を持ち込まない
 7. 既存の timeout、HTTP error、child process exit code を adapter 境界の typed error に正規化し、log と利用者向け message を分離する
@@ -369,7 +369,6 @@ boundary を変更した phase では追加で次を実施する。
 - Meilisearch query
 - strfry scan/count
 - JMA、geocoding、CoinGecko、image host
-- `bc` process
 
 ## 7. 全体完了条件
 

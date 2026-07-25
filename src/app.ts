@@ -3,7 +3,7 @@ import { hexToBytes } from '@noble/hashes/utils.js'
 import * as Sentry from '@sentry/node'
 import { getPublicKey } from 'nostr-tools/pure'
 
-import { BcCalculator } from '@/adapters/bc-calculator.js'
+import { ExpressionCalculator } from '@/adapters/expression-calculator.js'
 import { FileMemoryStore } from '@/adapters/file-memory-store.js'
 import { MempoolBlockHeightProvider } from '@/adapters/http/block-height.js'
 import { createHttpClient } from '@/adapters/http/client.js'
@@ -61,7 +61,7 @@ export async function main(): Promise<void> {
       adminHex: config.adminHex,
     },
     search: {
-      calculator: new BcCalculator(),
+      calculator: new ExpressionCalculator(),
       search: new MeilisearchNoteSearch(
         config.meilisearch.host,
         config.meilisearch.apiKey,

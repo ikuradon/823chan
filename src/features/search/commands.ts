@@ -14,7 +14,7 @@ export function createSearchCommands(dependencies: SearchCommandDependencies): C
       name: 'calculator',
       help: {
         usage: 'calc <式>',
-        description: '入力された式を計算します！',
+        description: '四則演算や一般的な数学関数を計算します！',
       },
       match(content) {
         return content.match(/calc\s(.*)/is)?.[1] ?? null

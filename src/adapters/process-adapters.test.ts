@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Event } from 'nostr-tools/core'
 
-import { BcCalculator } from '@/adapters/bc-calculator.js'
 import { StrfryRelayQuery } from '@/adapters/strfry.js'
 
 const event: Event = {
@@ -46,24 +45,5 @@ describe('StrfryRelayQuery', () => {
       throw new Error('timeout')
     })
     await assert.rejects(query.scan({}), /timeout/)
-  })
-})
-
-describe('BcCalculator', () => {
-  it('timeout付きexecutorの結果を返す', async () => {
-    const calculator = new BcCalculator(async (input, options) => {
-      assert.equal(input, '1+1')
-      assert.equal(options.timeoutMilliseconds, 5_000)
-      return '2'
-    })
-
-    assert.equal(await calculator.calculate('1+1'), '2')
-  })
-
-  it('executor errorをcallerへ伝える', async () => {
-    const calculator = new BcCalculator(async () => {
-      throw new Error('process failed')
-    })
-    await assert.rejects(calculator.calculate('x'), /process failed/)
   })
 })
