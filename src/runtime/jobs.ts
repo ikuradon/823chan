@@ -10,6 +10,7 @@ import type { CurrencyRateProvider, Healthcheck, RelayQuery } from '@/ports/exte
 import type { Logger } from '@/ports/logger.js'
 import type { MemoryStore } from '@/ports/memory-store.js'
 import type { Publisher } from '@/ports/publisher.js'
+import type { RelayClient } from '@/ports/relay-client.js'
 
 export const JOB_SCHEDULES = {
   dailyRanking: '0 0 * * *',
@@ -26,6 +27,7 @@ export interface JobDependencies {
   relayQuery: RelayQuery
   currencyRates: CurrencyRateProvider
   healthcheck?: Healthcheck
+  relay: Pick<RelayClient, 'getStatus'>
   clock: Clock
   logger: Logger
   timezone: string
@@ -54,7 +56,7 @@ export function registerJobs(dependencies: JobDependencies): RegisteredJobs {
     tasks.push(
       schedule(
         JOB_SCHEDULES.healthcheck,
-        () => runHealthcheck(healthcheck, dependencies.logger),
+        () => runHealthcheck(healthcheck, dependencies.relay, dependencies.logger),
         dependencies
       )
     )
@@ -139,7 +141,16 @@ export async function runReminderDelivery(
   )
 }
 
-async function runHealthcheck(healthcheck: Healthcheck, logger: Logger): Promise<void> {
+export async function runHealthcheck(
+  healthcheck: Healthcheck,
+  relay: Pick<RelayClient, 'getStatus'>,
+  logger: Logger
+): Promise<void> {
+  const relayStatus = relay.getStatus()
+  if (relayStatus.state !== 'connected') {
+    logger.error('リレー未接続のためhealthcheckを送信しません', relayStatus)
+    return
+  }
   const result = await healthcheck.ping()
   logger.info('healthcheckに成功しました', result)
 }

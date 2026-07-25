@@ -39,7 +39,7 @@ export async function main(): Promise<void> {
 
   const clock = new SystemClock()
   const privateKey = hexToBytes(config.privateKeyHex)
-  const relay = new NostrRelayClient(config.relayUrl)
+  const relay = new NostrRelayClient(config.relayUrl, { logger: consoleLogger })
   const publisher = new NostrPublisher(relay, new EventFactory(privateKey, clock), consoleLogger)
   const http = createHttpClient()
   const locations = new GsiLocationProvider(http)

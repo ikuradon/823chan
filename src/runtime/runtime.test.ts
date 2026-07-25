@@ -10,12 +10,18 @@ import {
   JOB_SCHEDULES,
   runCurrencyUpdate,
   runDailyRanking,
+  runHealthcheck,
   runReminderDelivery,
 } from '@/runtime/jobs.js'
-import { startBot } from '@/runtime/bot.js'
+import { startBot, type ProcessController } from '@/runtime/bot.js'
 import { createShutdownController } from '@/runtime/shutdown.js'
 import { registerSubscriptions } from '@/runtime/subscriptions.js'
-import type { RelayClient, RelaySubscriptionHandlers } from '@/ports/relay-client.js'
+import type {
+  RelayClient,
+  RelayConnectionState,
+  RelayStatus,
+  RelaySubscriptionHandlers,
+} from '@/ports/relay-client.js'
 
 describe('runtime subscriptions', () => {
   it('filter、command dispatch、EOSEを明示的に配線する', async () => {
@@ -65,7 +71,11 @@ describe('runtime subscriptions', () => {
     ])
 
     await relay.subscriptions[0]?.handlers.onEvent(event({ content: '823' }))
+    await relay.subscriptions[0]?.handlers.onEvent(
+      event({ id: 'old-event', content: '823', created_at: 939 })
+    )
     await relay.subscriptions[1]?.handlers.onEvent(event({ content: 'ping' }))
+    await relay.subscriptions[1]?.handlers.onEndOfStoredEvents?.()
     await relay.subscriptions[1]?.handlers.onEndOfStoredEvents?.()
 
     assert.deepEqual(replies, ['pong!'])
@@ -100,6 +110,29 @@ describe('runtime jobs', () => {
       btc2jpy: 2,
       usd2jpy: 3,
     })
+  })
+
+  it('relay未接続中はhealthcheckを送信しない', async () => {
+    let pings = 0
+    const errors: unknown[] = []
+    const healthcheck = {
+      ping: async () => {
+        pings += 1
+        return { ok: true }
+      },
+    }
+    const logger = {
+      info: () => undefined,
+      error: (_message: string, error?: unknown) => {
+        errors.push(error)
+      },
+    }
+
+    await runHealthcheck(healthcheck, { getStatus: () => relayStatus('backoff') }, logger)
+    await runHealthcheck(healthcheck, { getStatus: () => relayStatus('connected') }, logger)
+
+    assert.equal(pings, 1)
+    assert.equal(errors.length, 1)
   })
 
   it('期限到来reminderだけを送信して除去する', async () => {
@@ -200,8 +233,9 @@ describe('shutdown', () => {
       },
       relay: {
         connect: async () => undefined,
+        getStatus: () => relayStatus(),
         publish: async () => 'ok',
-        subscribe: () => undefined,
+        subscribe: () => ({ close: () => undefined }),
         close: () => {
           calls.push('relay.close')
         },
@@ -234,6 +268,7 @@ describe('shutdown', () => {
           connect: async () => {
             calls.push('connect')
           },
+          getStatus: () => relayStatus(),
           publish: async () => 'ok',
           subscribe: () => {
             throw new Error('subscribe failed')
@@ -282,6 +317,79 @@ describe('shutdown', () => {
 
     assert.deepEqual(calls, ['connect', 'save', 'relay.close', 'store.close'])
   })
+
+  it('初回接続待ち中のSIGTERMでも接続待機とcleanupを終了する', async () => {
+    const calls: string[] = []
+    const listeners = new Map<string, () => void>()
+    let rejectConnection: (error: Error) => void = () => undefined
+    const processController: ProcessController = {
+      once: (signal, listener) => {
+        listeners.set(signal, listener)
+      },
+      off: (signal, listener) => {
+        if (listeners.get(signal) === listener) {
+          listeners.delete(signal)
+        }
+      },
+      exit: (code) => {
+        calls.push(`exit:${code}`)
+        return undefined as never
+      },
+    }
+    const starting = startBot({
+      relay: {
+        connect: () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectConnection = reject
+          }),
+        getStatus: () => relayStatus('connecting'),
+        publish: async () => 'ok',
+        subscribe: () => ({ close: () => undefined }),
+        close: () => {
+          calls.push('relay.close')
+          rejectConnection(new Error('connection aborted'))
+        },
+      },
+      publisher: {
+        reply: async () => undefined,
+        post: async () => undefined,
+        reaction: async () => undefined,
+      },
+      commands: [],
+      memoryStore: {
+        load: () => ({ system: createDefaultSystemState(), users: new Map() }),
+        save: () => {
+          calls.push('save')
+        },
+      },
+      relayQuery: {
+        scan: async () => [],
+        count: async () => 0,
+        metadata: async () => null,
+      },
+      currencyRates: {
+        getRates: async () => ({ btc2usd: 0, btc2jpy: 0, usd2jpy: 0 }),
+      },
+      clock: {
+        now: () => new Date('2026-07-25T00:00:00+09:00'),
+        unixTime: () => 1,
+      },
+      random: { next: () => 0.5 },
+      logger: { info: () => undefined, error: () => undefined },
+      botPublicKey: 'bot',
+      timezone: 'Asia/Tokyo',
+      processController,
+    })
+
+    listeners.get('SIGTERM')?.()
+    await assert.rejects(starting, /connection aborted/)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    assert.equal(calls.filter((call) => call === 'relay.close').length, 1)
+    assert.equal(calls.includes('save'), true)
+    assert.equal(calls.includes('exit:0'), true)
+    assert.equal(listeners.size, 0)
+  })
 })
 
 class FakeRelay implements RelayClient {
@@ -294,15 +402,31 @@ class FakeRelay implements RelayClient {
     return Promise.resolve()
   }
 
+  getStatus(): RelayStatus {
+    return relayStatus()
+  }
+
   publish(): Promise<string> {
     return Promise.resolve('ok')
   }
 
-  subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): void {
+  subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): { close(): void } {
     this.subscriptions.push({ filters, handlers })
+    return { close: () => undefined }
   }
 
   close(): void {}
+}
+
+function relayStatus(state: RelayConnectionState = 'connected'): RelayStatus {
+  return {
+    state,
+    reconnectAttempts: state === 'backoff' ? 1 : 0,
+    connectedAt: state === 'connected' ? 1 : null,
+    disconnectedAt: state === 'backoff' ? 1 : null,
+    lastEventAt: null,
+    publishQueueSize: 0,
+  }
 }
 
 function event(overrides: Partial<Event>): Event {

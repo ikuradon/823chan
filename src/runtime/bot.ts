@@ -17,6 +17,7 @@ import { registerSubscriptions } from '@/runtime/subscriptions.js'
 
 export interface ProcessController {
   once(event: 'SIGINT' | 'SIGHUP' | 'SIGTERM' | 'exit', listener: () => void): void
+  off(event: 'SIGINT' | 'SIGHUP' | 'SIGTERM' | 'exit', listener: () => void): void
   exit(code: number): never
 }
 
@@ -65,6 +66,20 @@ export async function startBot(dependencies: BotDependencies): Promise<void> {
       })
       .finally(() => processController.exit(0))
   }
+  const handleSigint = () => shutdownAndExit('SIGINT')
+  const handleSighup = () => shutdownAndExit('SIGHUP')
+  const handleSigterm = () => shutdownAndExit('SIGTERM')
+  const removeProcessListeners = () => {
+    processController.off('SIGINT', handleSigint)
+    processController.off('SIGHUP', handleSighup)
+    processController.off('SIGTERM', handleSigterm)
+    processController.off('exit', shutdown.saveState)
+  }
+
+  processController.once('SIGINT', handleSigint)
+  processController.once('SIGHUP', handleSighup)
+  processController.once('SIGTERM', handleSigterm)
+  processController.once('exit', shutdown.saveState)
 
   try {
     await dependencies.relay.connect()
@@ -76,6 +91,7 @@ export async function startBot(dependencies: BotDependencies): Promise<void> {
       publisher: dependencies.publisher,
       relayQuery: dependencies.relayQuery,
       currencyRates: dependencies.currencyRates,
+      relay: dependencies.relay,
       ...(dependencies.healthcheck === undefined ? {} : { healthcheck: dependencies.healthcheck }),
       clock: dependencies.clock,
       logger: dependencies.logger,
@@ -93,12 +109,8 @@ export async function startBot(dependencies: BotDependencies): Promise<void> {
       startedAtUnixTime,
       requestShutdown: () => shutdownAndExit('command'),
     })
-
-    processController.once('SIGINT', () => shutdownAndExit('SIGINT'))
-    processController.once('SIGHUP', () => shutdownAndExit('SIGHUP'))
-    processController.once('SIGTERM', () => shutdownAndExit('SIGTERM'))
-    processController.once('exit', shutdown.saveState)
   } catch (error) {
+    removeProcessListeners()
     await shutdown.shutdown('startup failure')
     throw error
   }

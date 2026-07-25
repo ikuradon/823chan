@@ -32,8 +32,18 @@ if (targets.has('process')) {
 
 if (targets.has('relay')) {
   const relay = new NostrRelayClient(config.relayUrl)
-  await relay.connect()
-  relay.close()
+  const connectionTimeout = setTimeout(() => {
+    relay.close()
+  }, 10_000)
+  try {
+    await relay.connect()
+    if (relay.getStatus().state !== 'connected') {
+      throw new Error('Relay connection state is not connected')
+    }
+  } finally {
+    clearTimeout(connectionTimeout)
+    relay.close()
+  }
   console.log('Relay connection OK')
 }
 

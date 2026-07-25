@@ -26,6 +26,7 @@ export interface SubscriptionDependencies {
 }
 
 export const SUBSCRIPTION_EVENT_KINDS = [1, 42] as const
+export const SUBSCRIPTION_MAXIMUM_EVENT_AGE_SECONDS = 60
 
 export interface SubscriptionFilters {
   nameResponses: readonly Filter[]
@@ -59,6 +60,12 @@ function registerNameResponseSubscription(
     onEvent: async (event) => {
       try {
         if (event.pubkey === dependencies.botPublicKey) {
+          return
+        }
+        if (
+          event.created_at <
+          dependencies.clock.unixTime() - SUBSCRIPTION_MAXIMUM_EVENT_AGE_SECONDS
+        ) {
           return
         }
 
@@ -96,12 +103,17 @@ function registerCommandSubscription(
   filters: readonly Filter[]
 ): void {
   const replySafety = new ReplySafety(dependencies.clock)
+  let readyAnnouncementStarted = false
 
   dependencies.relay.subscribe(filters, {
     onEvent: async (event) => {
       await handleCommandEvent(event, dependencies, replySafety)
     },
     onEndOfStoredEvents: async () => {
+      if (readyAnnouncementStarted) {
+        return
+      }
+      readyAnnouncementStarted = true
       try {
         const duration = dependencies.clock.unixTime() - dependencies.startedAtUnixTime
         await dependencies.publisher.post(`準備完了！\nduration: ${duration}sec.`)

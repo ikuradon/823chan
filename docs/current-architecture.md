@@ -58,7 +58,7 @@ commandはconcrete `axios`、`Redis`、`MeiliSearch`、`fs`、`child_process`、
 ### `src/ports`
 
 - `Publisher`: reply、post、reaction
-- `RelayClient`: connect、publish、subscribe、close
+- `RelayClient`: connect、接続状態、publish、subscribe、close
 - `MemoryStore`: `BotState` のload/save
 - `RelayQuery`: strfry scan/count/metadata
 - external service interfaces: weather、currency、search、Redis相当のkey/valueなど
@@ -67,7 +67,7 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 
 ### `src/adapters`
 
-- `nostr-relay.ts`、`nostr-publisher.ts`: Nostr transport
+- `nostr-relay.ts`、`nostr-publisher.ts`: Nostr transport、接続Supervisor
 - `file-memory-store.ts`: legacy形式の読込、normalize、atomic save
 - `strfry.ts`: timeout付き非同期process実行
 - `expression-calculator.ts`: tokenize、式parse、任意精度decimal計算
@@ -82,6 +82,19 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 - `subscriptions.ts`: 名前応答とcommand event処理
 - `jobs.ts`: ranking、state保存、currency、reminder、healthcheck
 - `shutdown.ts`: job停止、保存、relay／Redis closeを一度だけ行う
+
+## Relay connection lifecycle
+
+`NostrRelayClient` がrelay connectionの単一所有者になる。`nostr-tools` の自動再接続は無効にし、`idle`、`connecting`、`connected`、`backoff`、`closed` の状態遷移をadapterで管理する。
+
+- 初回接続と再接続は指数backoffとfull jitterを使い、成功するまで継続する
+- shutdownはbackoff timer、subscription、接続待機、publish待機を終了する
+- subscriptionは再接続時に直近60秒を上限として5秒overlapし、event IDをTTL付きでdedupeする
+- 切断中publishはmemory上の上限100件、TTL 60秒のqueueで保持する
+- transport errorとtimeoutだけ同じ署名済みeventをretryし、relayの明示的な拒否はcallerへ返す
+- healthcheckはrelayが`connected`の場合だけ成功pingを送信する
+
+subscriptionのEOSEは再接続ごとに発生し得るため、利用者向けの「準備完了」投稿はruntime側で初回の一度だけに制限する。
 
 ## State ownership
 
@@ -113,7 +126,8 @@ dispatcherは次の順で処理する。
 
 - core／feature: fake clock、random、portでpure logicとmessageを検証
 - adapter: calculatorの演算・構文・上限、外部serviceのsuccess、empty、invalid response、process／HTTP errorを検証
-- runtime: fake relay、publisher、memory storeでfilter、job、shutdownを検証
+- runtime: fake relay、publisher、memory storeでfilter、job、healthcheck、shutdownを検証
+- relay adapter: fake transportで初回接続失敗、再接続、overlap再購読、dedupe、publish queue、TTL、shutdownを検証
 - integration: 実relay、Redis、Meilisearch、strfry、外部HTTP APIはopt-inで実施
 
 通常の品質ゲートは `pnpm run check` とする。
