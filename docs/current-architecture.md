@@ -128,6 +128,7 @@ dispatcherは次の順で処理する。
 - adapter: calculatorの演算・構文・上限、外部serviceのsuccess、empty、invalid response、process／HTTP errorを検証
 - runtime: fake relay、publisher、memory storeでfilter、job、healthcheck、shutdownを検証
 - relay adapter: fake transportで初回接続失敗、再接続、overlap再購読、dedupe、publish queue、TTL、shutdownを検証
+- relay WebSocket integration: test process内で`127.0.0.1`のephemeral portに一時NIP-01 relayを起動し、再購読、ACK前切断、backoff中shutdownを検証する。外部relay URLと本番秘密鍵は使用しない
 - integration: 実relay、Redis、Meilisearch、strfry、外部HTTP APIはopt-inで実施
 
 通常の品質ゲートは `pnpm run check` とする。

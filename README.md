@@ -65,6 +65,8 @@ pnpm run start
 
 通常の変更では `pnpm run check` が成功することを完了条件にします。実relay、Redis、Meilisearch、strfry、外部HTTP APIを使う検証はunit testと分離してください。
 
+relayの切断・再接続testは、test process内で`127.0.0.1`のephemeral portに一時relayを起動して実行します。外部relay URLや本番秘密鍵は使用しません。
+
 integration対象は `INTEGRATION_TARGETS` のcomma区切りで選択できます。
 
 ```sh
