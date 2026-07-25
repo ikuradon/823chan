@@ -67,7 +67,11 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 
 ### `src/adapters`
 
-- `nostr-relay.ts`、`nostr-publisher.ts`: Nostr transport、接続Supervisor
+- `nostr-relay.ts`: Nostr transportの公開façadeとtransport生成
+- `relay-connection-supervisor.ts`: 接続状態、backoff、generation管理
+- `relay-subscription-registry.ts`: overlap再購読とevent ID dedupe
+- `relay-publish-queue.ts`: publishの上限、TTL、retry
+- `nostr-publisher.ts`: eventのpublish port実装
 - `file-memory-store.ts`: legacy形式の読込、normalize、atomic save
 - `strfry.ts`: timeout付き非同期process実行
 - `expression-calculator.ts`: tokenize、式parse、任意精度decimal計算
