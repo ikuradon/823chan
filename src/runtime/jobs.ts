@@ -1,6 +1,6 @@
 import { format, getUnixTime, subDays, subSeconds } from 'date-fns'
 import * as cron from 'node-cron'
-import type { ScheduledTask } from 'node-cron'
+import type { ScheduledTask, TaskFn, TaskOptions } from 'node-cron'
 import type { Event } from 'nostr-tools/core'
 
 import type { Clock } from '@/core/clock.js'
@@ -37,27 +37,38 @@ export interface RegisteredJobs {
   stop(): void
 }
 
-export function registerJobs(dependencies: JobDependencies): RegisteredJobs {
+export interface CronScheduler {
+  schedule(expression: string, task: TaskFn, options?: TaskOptions): ScheduledTask
+}
+
+type JobName = keyof typeof JOB_SCHEDULES
+
+export function registerJobs(
+  dependencies: JobDependencies,
+  scheduler: CronScheduler = cron
+): RegisteredJobs {
   const tasks: ScheduledTask[] = [
-    schedule(JOB_SCHEDULES.dailyRanking, () => runDailyRanking(dependencies), dependencies),
+    schedule('dailyRanking', () => runDailyRanking(dependencies), dependencies, scheduler),
     schedule(
-      JOB_SCHEDULES.saveMemory,
+      'saveMemory',
       () => {
         dependencies.memoryStore.save(dependencies.state)
       },
-      dependencies
+      dependencies,
+      scheduler
     ),
-    schedule(JOB_SCHEDULES.updateCurrency, () => runCurrencyUpdate(dependencies), dependencies),
-    schedule(JOB_SCHEDULES.deliverReminders, () => runReminderDelivery(dependencies), dependencies),
+    schedule('updateCurrency', () => runCurrencyUpdate(dependencies), dependencies, scheduler),
+    schedule('deliverReminders', () => runReminderDelivery(dependencies), dependencies, scheduler),
   ]
 
   if (dependencies.healthcheck !== undefined) {
     const healthcheck = dependencies.healthcheck
     tasks.push(
       schedule(
-        JOB_SCHEDULES.healthcheck,
+        'healthcheck',
         () => runHealthcheck(healthcheck, dependencies.relay, dependencies.logger),
-        dependencies
+        dependencies,
+        scheduler
       )
     )
   }
@@ -174,18 +185,29 @@ export async function runHealthcheck(
 }
 
 function schedule(
-  expression: string,
+  name: JobName,
   task: () => void | Promise<void>,
-  dependencies: Pick<JobDependencies, 'logger' | 'timezone'>
+  dependencies: Pick<JobDependencies, 'logger' | 'timezone'>,
+  scheduler: CronScheduler
 ): ScheduledTask {
-  return cron.schedule(
+  const expression = JOB_SCHEDULES[name]
+  return scheduler.schedule(
     expression,
-    () => {
-      Promise.resolve(task()).catch((error: unknown) => {
-        dependencies.logger.error(`cron job (${expression}) に失敗しました`, error)
-      })
+    async () => {
+      try {
+        await task()
+      } catch (error) {
+        dependencies.logger.error(`cron job (${name}) に失敗しました`, {
+          expression,
+          error,
+        })
+      }
     },
-    { timezone: dependencies.timezone }
+    {
+      timezone: dependencies.timezone,
+      name,
+      noOverlap: true,
+    }
   )
 }
 

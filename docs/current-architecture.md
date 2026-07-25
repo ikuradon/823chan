@@ -87,6 +87,8 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 - `jobs.ts`: ranking、state保存、currency、reminder、healthcheck
 - `shutdown.ts`: job停止、保存、relay／Redis closeを一度だけ行う
 
+cron jobはjob名、timezone、`noOverlap: true` を明示して登録し、非同期処理の完了まで次回実行を重複させない。失敗時はjob名とscheduleを含むlogを出力する。
+
 ## Relay connection lifecycle
 
 `NostrRelayClient` がrelay connectionの単一所有者になる。`nostr-tools` の自動再接続は無効にし、`idle`、`connecting`、`connected`、`backoff`、`closed` の状態遷移をadapterで管理する。

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { getUnixTime, subDays, subSeconds } from 'date-fns'
 import { describe, it } from 'node:test'
+import type { ScheduledTask, TaskContext, TaskFn, TaskOptions } from 'node-cron'
 import type { Event } from 'nostr-tools/core'
 import type { Filter } from 'nostr-tools/filter'
 
@@ -8,6 +9,7 @@ import { defineCommand } from '@/core/command.js'
 import { createDefaultSystemState } from '@/core/state.js'
 import {
   JOB_SCHEDULES,
+  registerJobs,
   runCurrencyUpdate,
   runDailyRanking,
   runHealthcheck,
@@ -93,6 +95,165 @@ describe('runtime jobs', () => {
       deliverReminders: '*/30 * * * * *',
       healthcheck: '* * * * *',
     })
+  })
+
+  it('cron jobの完了を待ち、名前付きで重複実行を無効化する', async () => {
+    const state = { system: createDefaultSystemState(), users: new Map() }
+    const registrations: Array<{
+      expression: string
+      task: TaskFn
+      options?: TaskOptions
+    }> = []
+    const stoppedJobs: string[] = []
+    const destroyedJobs: string[] = []
+    const errors: Array<{ message: string; details?: unknown }> = []
+    let resolveRates: (rates: { btc2usd: number; btc2jpy: number; usd2jpy: number }) => void = () =>
+      undefined
+    const pendingRates = new Promise<{
+      btc2usd: number
+      btc2jpy: number
+      usd2jpy: number
+    }>((resolve) => {
+      resolveRates = resolve
+    })
+    let getRates = () => pendingRates
+
+    const jobs = registerJobs(
+      {
+        state,
+        memoryStore: {
+          load: () => state,
+          save: () => undefined,
+        },
+        publisher: {
+          reply: async () => undefined,
+          post: async () => undefined,
+          reaction: async () => undefined,
+        },
+        relayQuery: {
+          scan: async () => [],
+          count: async () => 0,
+          metadata: async () => null,
+        },
+        currencyRates: {
+          getRates: () => getRates(),
+        },
+        healthcheck: {
+          ping: async () => ({ ok: true }),
+        },
+        relay: {
+          getStatus: () => relayStatus(),
+        },
+        clock: {
+          now: () => new Date(2_000),
+          unixTime: () => 2,
+        },
+        logger: {
+          info: () => undefined,
+          error: (message, details) => {
+            errors.push({ message, details })
+          },
+        },
+        timezone: 'Asia/Tokyo',
+      },
+      {
+        schedule: (expression, task, options) => {
+          registrations.push({ expression, task, options })
+          return scheduledTask(options?.name ?? expression, stoppedJobs, destroyedJobs)
+        },
+      }
+    )
+
+    assert.deepEqual(
+      registrations.map(({ expression, options }) => ({ expression, options })),
+      [
+        {
+          expression: '0 0 * * *',
+          options: {
+            timezone: 'Asia/Tokyo',
+            name: 'dailyRanking',
+            noOverlap: true,
+          },
+        },
+        {
+          expression: '*/5 * * * *',
+          options: {
+            timezone: 'Asia/Tokyo',
+            name: 'saveMemory',
+            noOverlap: true,
+          },
+        },
+        {
+          expression: '*/5 * * * *',
+          options: {
+            timezone: 'Asia/Tokyo',
+            name: 'updateCurrency',
+            noOverlap: true,
+          },
+        },
+        {
+          expression: '*/30 * * * * *',
+          options: {
+            timezone: 'Asia/Tokyo',
+            name: 'deliverReminders',
+            noOverlap: true,
+          },
+        },
+        {
+          expression: '* * * * *',
+          options: {
+            timezone: 'Asia/Tokyo',
+            name: 'healthcheck',
+            noOverlap: true,
+          },
+        },
+      ]
+    )
+
+    const currencyJob = registrations.find(({ options }) => options?.name === 'updateCurrency')
+    assert.ok(currencyJob)
+    let completed = false
+    const execution = Promise.resolve(currencyJob.task(taskContext())).then(() => {
+      completed = true
+    })
+    await Promise.resolve()
+
+    assert.equal(completed, false)
+
+    resolveRates({ btc2usd: 1, btc2jpy: 2, usd2jpy: 3 })
+    await execution
+
+    assert.equal(completed, true)
+    assert.deepEqual(state.system.currencyData, {
+      updateAt: 2,
+      btc2usd: 1,
+      btc2jpy: 2,
+      usd2jpy: 3,
+    })
+
+    const jobError = new Error('currency failed')
+    getRates = () => Promise.reject(jobError)
+    await currencyJob.task(taskContext())
+
+    assert.deepEqual(errors, [
+      {
+        message: 'cron job (updateCurrency) に失敗しました',
+        details: {
+          expression: '*/5 * * * *',
+          error: jobError,
+        },
+      },
+    ])
+
+    jobs.stop()
+    assert.deepEqual(stoppedJobs, [
+      'dailyRanking',
+      'saveMemory',
+      'updateCurrency',
+      'deliverReminders',
+      'healthcheck',
+    ])
+    assert.deepEqual(destroyedJobs, stoppedJobs)
   })
 
   it('currency rateを同一時刻で更新する', async () => {
@@ -587,5 +748,38 @@ function event(overrides: Partial<Event>): Event {
     created_at: 1_000,
     sig: 'signature',
     ...overrides,
+  }
+}
+
+function scheduledTask(
+  name: string,
+  stoppedJobs: string[],
+  destroyedJobs: string[]
+): ScheduledTask {
+  return {
+    id: name,
+    name,
+    start: () => undefined,
+    stop: () => {
+      stoppedJobs.push(name)
+    },
+    getStatus: () => 'idle',
+    destroy: () => {
+      destroyedJobs.push(name)
+    },
+    execute: async () => undefined,
+    getNextRun: () => null,
+    on: () => undefined,
+    off: () => undefined,
+    once: () => undefined,
+  }
+}
+
+function taskContext(): TaskContext {
+  const date = new Date(2_000)
+  return {
+    date,
+    dateLocalIso: date.toISOString(),
+    triggeredAt: date,
   }
 }
