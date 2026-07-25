@@ -91,6 +91,8 @@ cron jobはjob名、timezone、`noOverlap: true` を明示して登録し、非�
 
 shutdownは新規jobを停止し、実行中jobを最大10秒drainしてから最終stateを保存し、relayとoptional serviceを閉じる。drainがtimeoutした場合は未完了job名を記録してcleanupを継続する。
 
+各cleanup stepは失敗を分離し、先行stepが失敗しても後続のcloseまで必ず試行する。失敗はstep名と元errorを保持し、全step終了後に単一の `AggregateError` としてcallerへ返す。
+
 ## Relay connection lifecycle
 
 `NostrRelayClient` がrelay connectionの単一所有者になる。`nostr-tools` の自動再接続は無効にし、`idle`、`connecting`、`connected`、`backoff`、`closed` の状態遷移をadapterで管理する。

@@ -36,17 +36,44 @@ export function createShutdownController(dependencies: ShutdownDependencies): Sh
     shutdown(reason) {
       shutdownPromise ??= (async () => {
         dependencies.logger.info(`Botを終了します: ${reason}`)
-        const { timedOutJobNames } = await dependencies.jobs.stop()
-        if (timedOutJobNames.length > 0) {
+        const failures: Error[] = []
+        const drainResult = await runCleanupStep(
+          'jobs.stop',
+          () => dependencies.jobs.stop(),
+          failures
+        )
+        if (drainResult !== undefined && drainResult.timedOutJobNames.length > 0) {
           dependencies.logger.error('実行中のcron jobの終了待機がtimeoutしました', {
-            jobNames: timedOutJobNames,
+            jobNames: drainResult.timedOutJobNames,
           })
         }
-        saveState()
-        dependencies.relay.close()
-        await dependencies.keyValueStore?.close()
+        await runCleanupStep('memoryStore.save', saveState, failures)
+        await runCleanupStep('relay.close', () => dependencies.relay.close(), failures)
+        if (dependencies.keyValueStore !== undefined) {
+          await runCleanupStep(
+            'keyValueStore.close',
+            () => dependencies.keyValueStore?.close(),
+            failures
+          )
+        }
+        if (failures.length > 0) {
+          throw new AggregateError(failures, 'Botの終了処理に失敗しました')
+        }
       })()
       return shutdownPromise
     },
+  }
+}
+
+async function runCleanupStep<T>(
+  step: string,
+  action: () => T | Promise<T>,
+  failures: Error[]
+): Promise<T | undefined> {
+  try {
+    return await action()
+  } catch (cause) {
+    failures.push(new Error(`cleanup step (${step}) に失敗しました`, { cause }))
+    return undefined
   }
 }

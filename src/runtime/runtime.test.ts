@@ -686,6 +686,41 @@ describe('shutdown', () => {
     ])
   })
 
+  it('cleanupの単一・複数失敗時も全stepを実行してAggregateErrorを返す', async () => {
+    const failureCases: ShutdownCleanupStep[][] = [
+      ['jobs.stop'],
+      ['memoryStore.save'],
+      ['relay.close'],
+      ['keyValueStore.close'],
+      [...SHUTDOWN_CLEANUP_STEPS],
+    ]
+
+    for (const failingSteps of failureCases) {
+      const { calls, causes, controller } = shutdownFailureHarness(failingSteps)
+
+      await assert.rejects(controller.shutdown('test'), (error: unknown) => {
+        assert.ok(error instanceof AggregateError)
+        assert.equal(error.message, 'Botの終了処理に失敗しました')
+        assert.deepEqual(
+          error.errors.map((failure: unknown) => {
+            assert.ok(failure instanceof Error)
+            return {
+              message: failure.message,
+              cause: failure.cause,
+            }
+          }),
+          failingSteps.map((step) => ({
+            message: `cleanup step (${step}) に失敗しました`,
+            cause: causes.get(step),
+          }))
+        )
+        return true
+      })
+
+      assert.deepEqual(calls, SHUTDOWN_CLEANUP_STEPS)
+    }
+  })
+
   it('起動途中の失敗でも同じcleanup pathを使う', async () => {
     const calls: string[] = []
     await assert.rejects(
@@ -899,4 +934,59 @@ function taskContext(): TaskContext {
     dateLocalIso: date.toISOString(),
     triggeredAt: date,
   }
+}
+
+const SHUTDOWN_CLEANUP_STEPS = [
+  'jobs.stop',
+  'memoryStore.save',
+  'relay.close',
+  'keyValueStore.close',
+] as const
+
+type ShutdownCleanupStep = (typeof SHUTDOWN_CLEANUP_STEPS)[number]
+
+function shutdownFailureHarness(failingSteps: readonly ShutdownCleanupStep[]): {
+  calls: ShutdownCleanupStep[]
+  causes: ReadonlyMap<ShutdownCleanupStep, Error>
+  controller: ReturnType<typeof createShutdownController>
+} {
+  const calls: ShutdownCleanupStep[] = []
+  const causes = new Map(
+    SHUTDOWN_CLEANUP_STEPS.map((step) => [step, new Error(`${step} failed`)] as const)
+  )
+  const runStep = (step: ShutdownCleanupStep) => {
+    calls.push(step)
+    if (failingSteps.includes(step)) {
+      throw causes.get(step)
+    }
+  }
+  const controller = createShutdownController({
+    state: { system: createDefaultSystemState(), users: new Map() },
+    memoryStore: {
+      load: () => {
+        throw new Error('not used')
+      },
+      save: () => runStep('memoryStore.save'),
+    },
+    relay: {
+      connect: async () => undefined,
+      getStatus: () => relayStatus(),
+      publish: async () => 'ok',
+      subscribe: () => ({ close: () => undefined }),
+      close: () => runStep('relay.close'),
+    },
+    jobs: {
+      stop: async () => {
+        runStep('jobs.stop')
+        return { timedOutJobNames: [] }
+      },
+    },
+    keyValueStore: {
+      set: async () => undefined,
+      close: async () => runStep('keyValueStore.close'),
+    },
+    logger: { info: () => undefined, error: () => undefined },
+  })
+
+  return { calls, causes, controller }
 }
