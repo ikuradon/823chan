@@ -113,14 +113,14 @@ export async function runCurrencyUpdate(
 }
 
 export async function runReminderDelivery(
-  dependencies: Pick<JobDependencies, 'clock' | 'publisher' | 'state'>
+  dependencies: Pick<JobDependencies, 'clock' | 'logger' | 'memoryStore' | 'publisher' | 'state'>
 ): Promise<void> {
   const current = dependencies.clock.now().getTime()
   const dueReminders = dependencies.state.system.reminderList.filter(
     (reminder) => reminder.remindAt <= current
   )
 
-  await Promise.all(
+  const results = await Promise.all(
     dueReminders.map(async (reminder) => {
       const target: Event = {
         id: reminder.eventId,
@@ -132,13 +132,31 @@ export async function runReminderDelivery(
         sig: '',
       }
       const message = reminder.content.length === 0 ? '((🔔))' : `((🔔)) ${reminder.content}`
-      await dependencies.publisher.reply(message, target)
+      try {
+        await dependencies.publisher.reply(message, target)
+        return { delivered: true, reminder } as const
+      } catch (error) {
+        dependencies.logger.error('reminderの配信に失敗しました', {
+          eventId: reminder.eventId,
+          remindAt: reminder.remindAt,
+          error,
+        })
+        return { delivered: false, reminder } as const
+      }
     })
   )
 
-  dependencies.state.system.reminderList = dependencies.state.system.reminderList.filter(
-    (reminder) => reminder.remindAt > current
+  const deliveredReminders = new Set(
+    results.filter((result) => result.delivered).map((result) => result.reminder)
   )
+  if (deliveredReminders.size === 0) {
+    return
+  }
+
+  dependencies.state.system.reminderList = dependencies.state.system.reminderList.filter(
+    (reminder) => !deliveredReminders.has(reminder)
+  )
+  dependencies.memoryStore.save(dependencies.state)
 }
 
 export async function runHealthcheck(

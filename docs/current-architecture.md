@@ -100,6 +100,8 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 
 subscriptionのEOSEは再接続ごとに発生し得るため、利用者向けの「準備完了」投稿はruntime側で初回の一度だけに制限する。
 
+reminder配信はreminder単位で成功／失敗を記録し、成功分だけstateから除去して即時保存する。失敗分はstateへ残し、次回jobでretryする。
+
 ## State ownership
 
 `BotState` はruntimeが所有し、command contextへ対象の `SystemState` と `UserState` を渡す。永続化形式に存在する特殊key `"_"` は `FileMemoryStore` の外へ漏らさない。schema versionがないlegacy dataはversion 0として読み込み、現行version 1へnormalizeする。未来versionはdata破損を避けるため起動時に拒否する。

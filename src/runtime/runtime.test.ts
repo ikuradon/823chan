@@ -156,10 +156,20 @@ describe('runtime jobs', () => {
       },
     ]
     const replies: string[] = []
+    const savedReminderIds: string[][] = []
 
     await runReminderDelivery({
       state,
       clock: { now: () => new Date(2_000), unixTime: () => 2 },
+      logger: { info: () => undefined, error: () => undefined },
+      memoryStore: {
+        load: () => {
+          throw new Error('not used')
+        },
+        save: (savedState) => {
+          savedReminderIds.push(savedState.system.reminderList.map((reminder) => reminder.eventId))
+        },
+      },
       publisher: {
         reply: async (content) => {
           replies.push(content)
@@ -174,6 +184,144 @@ describe('runtime jobs', () => {
       state.system.reminderList.map((reminder) => reminder.eventId),
       ['future']
     )
+    assert.deepEqual(savedReminderIds, [['future']])
+  })
+
+  it('部分失敗時は成功分だけ保存し、次回は失敗分だけをretryする', async () => {
+    const state = { system: createDefaultSystemState(), users: new Map() }
+    state.system.reminderList = [
+      {
+        remindAt: 1_000,
+        eventId: 'due-success',
+        eventPubkey: 'author',
+        eventKind: 1,
+        eventTags: [],
+        content: 'success',
+      },
+      {
+        remindAt: 1_000,
+        eventId: 'due-failure',
+        eventPubkey: 'author',
+        eventKind: 1,
+        eventTags: [],
+        content: 'failure',
+      },
+      {
+        remindAt: 3_000,
+        eventId: 'future',
+        eventPubkey: 'author',
+        eventKind: 1,
+        eventTags: [],
+        content: 'future',
+      },
+    ]
+    const attemptedEventIds: string[] = []
+    const failedEventIds = new Set(['due-failure'])
+    const savedReminderIds: string[][] = []
+    const errors: Array<{ message: string; details?: unknown }> = []
+    const dependencies = {
+      state,
+      clock: { now: () => new Date(2_000), unixTime: () => 2 },
+      logger: {
+        info: () => undefined,
+        error: (message: string, details?: unknown) => {
+          errors.push({ message, details })
+        },
+      },
+      memoryStore: {
+        load: () => {
+          throw new Error('not used')
+        },
+        save: (savedState: typeof state) => {
+          savedReminderIds.push(savedState.system.reminderList.map((reminder) => reminder.eventId))
+        },
+      },
+      publisher: {
+        reply: async (_content: string, target: Event) => {
+          attemptedEventIds.push(target.id)
+          if (failedEventIds.has(target.id)) {
+            throw new Error(`publish failed: ${target.id}`)
+          }
+        },
+        post: async () => undefined,
+        reaction: async () => undefined,
+      },
+    }
+
+    await runReminderDelivery(dependencies)
+
+    assert.deepEqual(attemptedEventIds, ['due-success', 'due-failure'])
+    assert.deepEqual(
+      state.system.reminderList.map((reminder) => reminder.eventId),
+      ['due-failure', 'future']
+    )
+    assert.deepEqual(savedReminderIds, [['due-failure', 'future']])
+    assert.equal(errors.length, 1)
+    assert.equal(errors[0]?.message, 'reminderの配信に失敗しました')
+    assert.deepEqual(errors[0]?.details, {
+      eventId: 'due-failure',
+      remindAt: 1_000,
+      error: new Error('publish failed: due-failure'),
+    })
+
+    failedEventIds.clear()
+    await runReminderDelivery(dependencies)
+
+    assert.deepEqual(attemptedEventIds, ['due-success', 'due-failure', 'due-failure'])
+    assert.deepEqual(
+      state.system.reminderList.map((reminder) => reminder.eventId),
+      ['future']
+    )
+    assert.deepEqual(savedReminderIds, [['due-failure', 'future'], ['future']])
+  })
+
+  it('全失敗時はreminderを残して保存しない', async () => {
+    const state = { system: createDefaultSystemState(), users: new Map() }
+    state.system.reminderList = [
+      {
+        remindAt: 1_000,
+        eventId: 'due-failure',
+        eventPubkey: 'author',
+        eventKind: 1,
+        eventTags: [],
+        content: '',
+      },
+    ]
+    let saves = 0
+    const errors: unknown[] = []
+
+    await runReminderDelivery({
+      state,
+      clock: { now: () => new Date(2_000), unixTime: () => 2 },
+      logger: {
+        info: () => undefined,
+        error: (_message, details) => {
+          errors.push(details)
+        },
+      },
+      memoryStore: {
+        load: () => {
+          throw new Error('not used')
+        },
+        save: () => {
+          saves += 1
+        },
+      },
+      publisher: {
+        reply: async () => {
+          throw new Error('publish failed')
+        },
+        post: async () => undefined,
+        reaction: async () => undefined,
+      },
+    })
+
+    assert.deepEqual(
+      state.system.reminderList.map((reminder) => reminder.eventId),
+      ['due-failure']
+    )
+    assert.equal(saves, 0)
+    assert.equal(errors.length, 1)
   })
 
   it('3種類の日次rankingをpublishする', async () => {
