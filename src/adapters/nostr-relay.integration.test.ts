@@ -88,7 +88,6 @@ describe('NostrRelayClient real WebSocket integration', () => {
       },
       reconnectBackoffMs: [1],
       publishTtlMs: 5_000,
-      publishRetryDelayMs: 0,
       random: () => 0,
     })
 

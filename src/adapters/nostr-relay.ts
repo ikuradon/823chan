@@ -45,7 +45,6 @@ export interface NostrRelayClientOptions {
   dedupeMaxSize?: number
   publishQueueLimit?: number
   publishTtlMs?: number
-  publishRetryDelayMs?: number
   random?: () => number
   now?: () => number
 }

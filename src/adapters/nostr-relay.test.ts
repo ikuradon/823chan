@@ -142,7 +142,7 @@ describe('NostrRelayClient', () => {
     relay.close()
   })
 
-  it('切断中の同一eventを再接続後にpublishする', async () => {
+  it('旧transportの遅延errorを隔離して現connectionからpublishする', async () => {
     let rejectFirstPublish: ((error: Error) => void) | undefined
     const first = new FakeRelayTransport()
     first.publishImplementation = async () =>
@@ -160,7 +160,6 @@ describe('NostrRelayClient', () => {
         return transport
       },
       reconnectBackoffMs: [1],
-      publishRetryDelayMs: 0,
       random: () => 0,
     })
 
@@ -168,9 +167,12 @@ describe('NostrRelayClient', () => {
     const published = relay.publish(event)
     await waitFor(() => rejectFirstPublish !== undefined)
     first.disconnect()
+    await waitFor(() => created === 2 && relay.getStatus().state === 'connected')
     rejectFirstPublish?.(new Error('connection closed'))
 
     assert.equal(await published, 'ok')
+    assert.equal(created, 2)
+    assert.equal(relay.getStatus().state, 'connected')
     assert.deepEqual(
       second.publishedEvents.map((publishedEvent) => publishedEvent.id),
       ['event-id']
@@ -198,25 +200,34 @@ describe('NostrRelayClient', () => {
     assert.equal(relay.getStatus().publishQueueSize, 0)
   })
 
-  it('OSの一時的なnetwork error codeをretryする', async () => {
+  it('OSの一時的なnetwork error codeでconnectionをrecycleしてretryする', async () => {
     for (const code of ['ECONNRESET', 'EPIPE', 'ETIMEDOUT']) {
-      const transport = new FakeRelayTransport()
-      let attempts = 0
-      transport.publishImplementation = async () => {
-        attempts += 1
-        if (attempts === 1) {
-          throw Object.assign(new Error('write failed'), { code })
-        }
-        return 'ok'
+      const first = new FakeRelayTransport()
+      first.publishImplementation = async () => {
+        throw Object.assign(new Error('write failed'), { code })
       }
+      const second = new FakeRelayTransport()
+      const transports = [first, second]
+      let created = 0
       const relay = new NostrRelayClient('wss://example.com', {
-        transportFactory: () => transport,
-        publishRetryDelayMs: 0,
+        transportFactory: () => {
+          const transport = transports[created]
+          assert.ok(transport)
+          created += 1
+          return transport
+        },
+        reconnectBackoffMs: [1],
+        random: () => 0,
       })
 
       await relay.connect()
       assert.equal(await relay.publish(event), 'ok')
-      assert.equal(attempts, 2)
+      assert.equal(created, 2)
+      assert.equal(first.connected, false)
+      assert.deepEqual(
+        second.publishedEvents.map((publishedEvent) => publishedEvent.id),
+        ['event-id']
+      )
       relay.close()
     }
   })
@@ -229,7 +240,6 @@ describe('NostrRelayClient', () => {
     }
     const relay = new NostrRelayClient('wss://example.com', {
       transportFactory: () => transport,
-      publishRetryDelayMs: 0,
     })
 
     await relay.connect()
@@ -263,8 +273,9 @@ describe('NostrRelayClient', () => {
     }
     const relay = new NostrRelayClient('wss://example.com', {
       transportFactory: () => transport,
-      publishRetryDelayMs: 100,
+      reconnectBackoffMs: [100],
       publishTtlMs: 5,
+      random: () => 1,
     })
 
     await relay.connect()

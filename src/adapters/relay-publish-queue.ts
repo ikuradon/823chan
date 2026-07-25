@@ -5,14 +5,13 @@ import { RelayPublishError } from '@/ports/relay-client.js'
 
 const DEFAULT_PUBLISH_QUEUE_LIMIT = 100
 const DEFAULT_PUBLISH_TTL_MS = 60_000
-const DEFAULT_PUBLISH_RETRY_DELAY_MS = 1_000
 
 export interface RelayPublishQueueOptions {
   publishQueueLimit?: number
   publishTtlMs?: number
-  publishRetryDelayMs?: number
   now(): number
   getConnectedRelay(): RelayTransport | undefined
+  onTransientFailure(relay: RelayTransport, error: unknown): void
 }
 
 interface QueuedPublish {
@@ -28,11 +27,10 @@ interface QueuedPublish {
 export class RelayPublishQueue {
   private readonly publishQueueLimit: number
   private readonly publishTtlMs: number
-  private readonly publishRetryDelayMs: number
   private readonly now: () => number
   private readonly getConnectedRelay: () => RelayTransport | undefined
+  private readonly onTransientFailure: (relay: RelayTransport, error: unknown) => void
   private readonly queue: QueuedPublish[] = []
-  private retryTimer?: ReturnType<typeof setTimeout>
   private activePublish?: QueuedPublish
   private flushing = false
   private closed = false
@@ -43,12 +41,9 @@ export class RelayPublishQueue {
       DEFAULT_PUBLISH_QUEUE_LIMIT
     )
     this.publishTtlMs = normalizePositiveNumber(options.publishTtlMs, DEFAULT_PUBLISH_TTL_MS)
-    this.publishRetryDelayMs = normalizeNonNegativeNumber(
-      options.publishRetryDelayMs,
-      DEFAULT_PUBLISH_RETRY_DELAY_MS
-    )
     this.now = options.now
     this.getConnectedRelay = options.getConnectedRelay
+    this.onTransientFailure = options.onTransientFailure
   }
 
   get size(): number {
@@ -90,12 +85,7 @@ export class RelayPublishQueue {
     this.flushing = true
     void this.run().finally(() => {
       this.flushing = false
-      if (
-        !this.closed &&
-        this.getConnectedRelay() !== undefined &&
-        this.queue.length > 0 &&
-        this.retryTimer === undefined
-      ) {
+      if (!this.closed && this.getConnectedRelay() !== undefined && this.queue.length > 0) {
         this.flush()
       }
     })
@@ -106,7 +96,6 @@ export class RelayPublishQueue {
       return
     }
     this.closed = true
-    this.clearRetryTimer()
     const publishError = new RelayPublishError('client-closed', error.message, {
       cause: error,
     })
@@ -152,7 +141,7 @@ export class RelayPublishQueue {
           this.activePublish = undefined
           this.queue.unshift(entry)
           if (this.getConnectedRelay() === relay) {
-            this.scheduleRetry()
+            this.onTransientFailure(relay, error)
           }
           return
         } else {
@@ -186,16 +175,6 @@ export class RelayPublishQueue {
     )
   }
 
-  private scheduleRetry(): void {
-    if (this.retryTimer !== undefined) {
-      return
-    }
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined
-      this.flush()
-    }, this.publishRetryDelayMs)
-  }
-
   private expire(entry: QueuedPublish): void {
     if (entry.settled) {
       return
@@ -224,21 +203,10 @@ export class RelayPublishQueue {
     clearTimeout(entry.timeout)
     entry.reject(error)
   }
-
-  private clearRetryTimer(): void {
-    if (this.retryTimer !== undefined) {
-      clearTimeout(this.retryTimer)
-      this.retryTimer = undefined
-    }
-  }
 }
 
 function normalizePositiveNumber(value: number | undefined, fallback: number): number {
   return value === undefined || !Number.isFinite(value) || value <= 0 ? fallback : value
-}
-
-function normalizeNonNegativeNumber(value: number | undefined, fallback: number): number {
-  return value === undefined || !Number.isFinite(value) || value < 0 ? fallback : value
 }
 
 function normalizePositiveInteger(value: number | undefined, fallback: number): number {

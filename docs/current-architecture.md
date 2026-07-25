@@ -104,6 +104,7 @@ shutdownは新規jobを停止し、実行中jobを最大10秒drainしてから�
 - 切断中publishはmemory上の上限100件、TTL 60秒のqueueで保持する
 - transport errorとtimeoutだけ同じ署名済みeventをretryし、relayの明示的な拒否はcallerへ返す
 - publishの一時障害は接続状態、OS／network error code、message fallbackの順に分類する
+- active transportの一時障害は該当generationだけを終了し、backoff後の新connectionからqueueを再送する
 - healthcheckはrelayが`connected`の場合だけ成功pingを送信する
 
 subscriptionのEOSEは再接続ごとに発生し得るため、利用者向けの「準備完了」投稿はruntime側で初回の一度だけに制限する。

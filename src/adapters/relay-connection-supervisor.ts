@@ -84,9 +84,14 @@ export class RelayConnectionSupervisor {
     this.publishQueue = new RelayPublishQueue({
       publishQueueLimit: options.publishQueueLimit,
       publishTtlMs: options.publishTtlMs,
-      publishRetryDelayMs: options.publishRetryDelayMs,
       now: this.now,
       getConnectedRelay: () => this.getConnectedRelay(),
+      onTransientFailure: (relay, error) => {
+        const session = this.getActiveSession()
+        if (session?.relay === relay) {
+          this.handleConnectionFailure(relay, session.generation, error)
+        }
+      },
     })
   }
 
