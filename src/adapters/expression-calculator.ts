@@ -2,8 +2,12 @@ import { Decimal } from 'decimal.js'
 
 import type { Calculator } from '@/ports/external-services.js'
 
+// 表示は40桁。内部は10桁の保護桁を足して計算し、丸め誤差を表示桁より下に押し込む。
+const DISPLAY_PRECISION = 40
+const CALCULATION_PRECISION = DISPLAY_PRECISION + 10
+
 const CalculationDecimal = Decimal.clone({
-  precision: 40,
+  precision: CALCULATION_PRECISION,
   rounding: Decimal.ROUND_HALF_UP,
   modulo: Decimal.ROUND_DOWN,
   minE: -10_000,
@@ -20,9 +24,10 @@ const MAX_NUMERIC_DIGITS = 100
 const MAX_ABSOLUTE_EXPONENT = new CalculationDecimal(10_000)
 const MAX_FACTORIAL = 1_000
 const MAX_ROUNDING_PLACES = 100
-const DISPLAY_SNAP_TOLERANCE = new CalculationDecimal('1e-35')
-// 末尾が0の誤差（例: sin(pi) = 1.693…6209e-40 は39桁）も拾えるよう、精度より少し手前から寄せる
-const DISPLAY_SNAP_MIN_SIGNIFICANT_DIGITS = CalculationDecimal.precision - 1
+// 0付近の丸め誤差（例: sin(pi) ≒ 1e-50）は表示桁へ丸めても消えないため、整数へ寄せる。
+// 誤差は内部精度いっぱいまで桁を使うので、桁数の少ない正確な小数（10^-45 など）は寄せない。
+const DISPLAY_SNAP_TOLERANCE = new CalculationDecimal('1e-40')
+const DISPLAY_SNAP_MIN_SIGNIFICANT_DIGITS = CALCULATION_PRECISION - 5
 const TRIGONOMETRIC_SINGULARITY_TOLERANCE = new CalculationDecimal('1e-30')
 
 type CalculationValue = Decimal
@@ -521,15 +526,13 @@ function ensureFinite(value: CalculationValue): CalculationValue {
 }
 
 function formatResult(value: CalculationValue): string {
-  // 精度近くまで桁を使った値だけを丸め誤差とみなし、整数へ寄せる。
-  // 1 + 10^-36 のように精度内で正確に表せる小数はそのまま残す。
-  const usesFullPrecision = value.precision() >= DISPLAY_SNAP_MIN_SIGNIFICANT_DIGITS
   const nearestInteger = value.round()
-  const displayValue =
-    usesFullPrecision && value.minus(nearestInteger).abs().lessThan(DISPLAY_SNAP_TOLERANCE)
-      ? nearestInteger
-      : value
-  return displayValue.toString()
+  const isRoundingNoise =
+    value.precision() >= DISPLAY_SNAP_MIN_SIGNIFICANT_DIGITS &&
+    value.minus(nearestInteger).abs().lessThan(DISPLAY_SNAP_TOLERANCE)
+  return (
+    isRoundingNoise ? nearestInteger : value.toSignificantDigits(DISPLAY_PRECISION)
+  ).toString()
 }
 
 function calculationError(message: string): never {
