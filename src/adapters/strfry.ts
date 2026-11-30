@@ -1,11 +1,11 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { spawn } from 'node:child_process'
 import type { Event } from 'nostr-tools/core'
 import type { Filter } from 'nostr-tools/filter'
 
 import type { RelayQuery } from '@/ports/external-services.js'
 
-const execFileAsync = promisify(execFile)
+const COMMAND_TIMEOUT_MS = 60_000
+const MAX_STDERR_LENGTH = 4_096
 
 export interface CommandResult {
   stdout: string
@@ -16,14 +16,45 @@ export type CommandExecutor = (
   arguments_: readonly string[]
 ) => Promise<CommandResult>
 
-const defaultExecutor: CommandExecutor = async (executable, arguments_) => {
-  const result = await execFileAsync(executable, [...arguments_], {
-    encoding: 'utf8',
-    timeout: 10_000,
-    maxBuffer: 16 * 1024 * 1024,
+/**
+ * strfryを実行し、標準出力を全て集める。
+ * 前日分の全イベントのように大きな出力でも失敗しないよう、出力量の上限は設けない。
+ */
+const defaultExecutor: CommandExecutor = (executable, arguments_) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(executable, [...arguments_], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const stdout: Buffer[] = []
+    let stderr = ''
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM')
+      reject(new Error(`strfryが${COMMAND_TIMEOUT_MS}ms以内に終了しませんでした`))
+    }, COMMAND_TIMEOUT_MS)
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout.push(chunk)
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderr.length < MAX_STDERR_LENGTH) {
+        stderr += chunk.toString('utf8')
+      }
+    })
+    child.once('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    child.once('close', (code, signal) => {
+      clearTimeout(timer)
+      if (code === 0) {
+        resolve({ stdout: Buffer.concat(stdout).toString('utf8') })
+        return
+      }
+      reject(
+        new Error(
+          `strfryが失敗しました (code: ${code}, signal: ${signal}): ${stderr.slice(0, MAX_STDERR_LENGTH).trim()}`
+        )
+      )
+    })
   })
-  return { stdout: result.stdout }
-}
 
 export class StrfryRelayQuery implements RelayQuery {
   constructor(

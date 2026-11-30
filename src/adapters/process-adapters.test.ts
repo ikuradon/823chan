@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { Event } from 'nostr-tools/core'
 
@@ -45,5 +48,35 @@ describe('StrfryRelayQuery', () => {
       throw new Error('timeout')
     })
     await assert.rejects(query.scan({}), /timeout/)
+  })
+
+  it('既定のexecutorは16 MiBを超えるscan出力も読み切る', async () => {
+    const directory = mkdtempSync(join(tmpdir(), '823chan-strfry-'))
+    try {
+      const line = JSON.stringify({ ...event, content: 'x'.repeat(1_000) })
+      const executable = join(directory, 'strfry')
+      writeFileSync(executable, `#!/bin/sh\nyes '${line}' | head -n 20000\n`)
+      chmodSync(executable, 0o755)
+
+      const events = await new StrfryRelayQuery(executable).scan({})
+
+      assert.equal(events.length, 20_000)
+      assert.deepEqual(events[0], { ...event, content: 'x'.repeat(1_000) })
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('既定のexecutorは異常終了をcallerへ伝える', async () => {
+    const directory = mkdtempSync(join(tmpdir(), '823chan-strfry-'))
+    try {
+      const executable = join(directory, 'strfry')
+      writeFileSync(executable, `#!/bin/sh\necho broken >&2\nexit 3\n`)
+      chmodSync(executable, 0o755)
+
+      await assert.rejects(new StrfryRelayQuery(executable).scan({}), /code: 3.*broken/)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 })
