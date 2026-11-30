@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, it } from 'node:test'
 
+import { FileMemoryStore } from '@/adapters/file-memory-store.js'
 import { SqliteMemoryStore } from '@/adapters/sqlite-memory-store.js'
 import { type BotState, createDefaultSystemState, createDefaultUserState } from '@/core/state.js'
+
+const legacyFixture = fileURLToPath(new URL('fixtures/legacy-memory.json', import.meta.url))
 
 const directories: string[] = []
 const stores: SqliteMemoryStore[] = []
@@ -97,6 +101,23 @@ describe('SqliteMemoryStore', () => {
     const reloaded = openStore(databaseFile, jsonFile).load()
 
     assert.deepEqual(reloaded, imported)
+  })
+  it('旧形式のJSON fixtureを取り込み、JSONのloadと一致したままround-tripする', () => {
+    const directory = temporaryDirectory()
+    const databaseFile = join(directory, 'memory.sqlite')
+    const jsonFile = join(directory, 'memory.json')
+    copyFileSync(legacyFixture, jsonFile)
+    const expected = new FileMemoryStore(jsonFile).load()
+    assert.equal(expected.users.size, 12)
+    assert.equal(expected.system.reminderList.length, 9)
+
+    const store = openStore(databaseFile, jsonFile)
+    const imported = store.load()
+    assert.deepStrictEqual(imported, expected)
+    store.save(imported)
+    store.close()
+
+    assert.deepStrictEqual(openStore(databaseFile, jsonFile).load(), expected)
   })
 })
 

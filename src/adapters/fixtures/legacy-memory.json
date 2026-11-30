@@ -1,0 +1,218 @@
+[
+  ["ed7f6565b1d70d10ebccbe15155ac588a2cc1a2065f4e556c0703f5f56b9d505", {}],
+  [
+    "9d4a7acc9a7a0d9d00f8e77ee413e6493707710cbc7ff1f5bfb13f56a558ec38",
+    {
+      "failedTimer": 1700001000
+    }
+  ],
+  [
+    "5d66d4f8d3553824969b480af328663deb1b01bd3876aed2a7f1e522a4d2c46f",
+    {
+      "failedTimer": 1700001100,
+      "loginBonus": {
+        "consecutiveLoginCount": 3,
+        "lastLoginTime": 1700001200,
+        "totalLoginCount": 42
+      }
+    }
+  ],
+  [
+    "e46f2cfb128ad29e855bd4847d4a002a540369ed2213d6774a3c5b0dd768746a",
+    {
+      "failedTimer": 1700001300,
+      "infoTimer": 1700001400,
+      "loginBonus": {
+        "consecutiveLoginCount": 12,
+        "lastLoginTime": 1700001500,
+        "totalLoginCount": 345
+      }
+    }
+  ],
+  [
+    "985fc0aa689ccc3d7b0bb110bee28cee4b78cfc0182e751b22a6670449b83f83",
+    {
+      "loginBonus": {
+        "consecutiveLoginCount": 1,
+        "lastLoginTime": 1700001600,
+        "totalLoginCount": 1
+      }
+    }
+  ],
+  [
+    "72ad31bba3bb8be5c0822872fa8b54e989facd758034a95ae5b465fb69234457",
+    {
+      "counter": 2,
+      "failedTimer": 1700001700,
+      "infoTimer": 1700001800,
+      "loginBonus": {
+        "consecutiveLoginCount": 123,
+        "lastLoginTime": 1700001900,
+        "totalLoginCount": 1234
+      }
+    }
+  ],
+  [
+    "_",
+    {
+      "himawariCache": {
+        "lastHimawariDate": 1700003000,
+        "lastHimawariUrl": "https://example.com/himawari/dummy.png"
+      },
+      "currencyData": {
+        "updateAt": 1700003100,
+        "btc2usd": 12345.678,
+        "btc2jpy": 1234567.89,
+        "usd2jpy": 0.5
+      },
+      "reminderList": [
+        {
+          "remindAt": 1700000000123,
+          "eventId": "77a2451d4f7b0ff62113fe0c44240514bf97922ecbf0e3b7b94b82a7c0becda7",
+          "eventPubkey": "9d4a7acc9a7a0d9d00f8e77ee413e6493707710cbc7ff1f5bfb13f56a558ec38"
+        },
+        {
+          "remindAt": 170000000012345,
+          "eventId": "4815055e7022d885aac60954a762f3fcfecd6e15e1661a06657a34f7238a8b76",
+          "eventPubkey": "5d66d4f8d3553824969b480af328663deb1b01bd3876aed2a7f1e522a4d2c46f"
+        },
+        {
+          "remindAt": 8000000000000000,
+          "eventId": "aec2d6f3e3ea2204087a834ff26a1c94fbee4f0a38f6cd708084a1dc3669739a",
+          "eventPubkey": "e46f2cfb128ad29e855bd4847d4a002a540369ed2213d6774a3c5b0dd768746a"
+        },
+        {
+          "remindAt": 1700000100000,
+          "eventId": "3f7e271ecfee1db324f9500ea6147a3a756932bb9404a1081e6a463c18454270",
+          "eventPubkey": "985fc0aa689ccc3d7b0bb110bee28cee4b78cfc0182e751b22a6670449b83f83",
+          "content": "ダミーのリマインド本文その一"
+        },
+        {
+          "remindAt": 1700000200000,
+          "eventId": "5463229aeb25610dbab84a32d7cc958e9678d37dd3d670ae0b4bab519e6f08d1",
+          "eventPubkey": "72ad31bba3bb8be5c0822872fa8b54e989facd758034a95ae5b465fb69234457",
+          "eventKind": 1,
+          "eventTags": [
+            ["e", "f2e80f9d4f0134604b75ba1861dba346d99cb3a24a03327a308810d21541ec7d", "", "root"],
+            ["e", "9a46d3074039851b1f76e5510461772b62b0cac576f73301a3e3bdd4b1c6d4f1", "", "reply"]
+          ],
+          "content": ""
+        },
+        {
+          "remindAt": 170000030000000,
+          "eventId": "615ac3fca38cfb29368ff44ea41663638f54fd79964554ac425597d95bde691a",
+          "eventPubkey": "ee6c6b342d1650c4edda83c17cf18f2b6a9ca5f34c251d1c949a3baa4c5841de",
+          "eventKind": 1,
+          "eventTags": [
+            ["e", "3f59826da95b18518d38ca98447db32e37da5d76351de8486738117a303f2229", "", "root"],
+            ["e", "f3f8bf9f27de2ba28f2897ae88fe12d1b27be3e7a001213c8da51645d1de42a6", "", "reply"]
+          ],
+          "content": "ダミー"
+        },
+        {
+          "remindAt": 1700000400000,
+          "eventId": "8ca05faf495a748cd8c55e7dfcdb9db1d18c7e352ea8ec9aec6947a422132466",
+          "eventPubkey": "e253d8c7e2d43e916f6af15e95bfbfb2f4883b72b32c57b8d485866025312932",
+          "eventKind": 1,
+          "eventTags": [],
+          "content": ""
+        },
+        {
+          "remindAt": 17000005000000,
+          "eventId": "7e3043d30507762e103099ce93e17d17d2b0e15c183d59d69ba003e149e87d32",
+          "eventPubkey": "defbfbc360d02b4de28514226910f67ae66a300d0e0dc59ac0379793fcea899d",
+          "eventKind": 1,
+          "eventTags": [
+            [
+              "e",
+              "5e19bdd646b3d9dd70c1f6bcfd8758f472a153a5aadc130bee7bf34e3bc56b62",
+              "wss://relay.example.com",
+              "root"
+            ]
+          ],
+          "content": "ダミー本文 その二"
+        },
+        {
+          "remindAt": 1700000600000,
+          "eventId": "4141569cd05846c0fddfdb169b9fe82a64c8e321630b7e5dd861ddf4e38dc4fd",
+          "eventPubkey": "67e32961f03e78c87109c9a2291afd91b9a45ea93389779ef419b9760ec1f936",
+          "eventKind": 1,
+          "eventTags": [
+            [
+              "e",
+              "1fbb972bce3e2cae44d5369957dd3958784633c5268b22af390430943c780f1e",
+              "wss://relay.example.com",
+              "root",
+              "2a31cffbf489e9201575a3c53602aaf3ad1f431406f9499ecfaa1e95dc01ad71"
+            ],
+            [
+              "e",
+              "7b01c867a394f4ab542b2b948cb7b2bc569e57719aad51e40b6039217fdc77d0",
+              "wss://relay.example.com",
+              "reply",
+              "34a4e5ebc1518046ac11170bb1099f9661dd08fd646d291b4120db2add772d78"
+            ]
+          ],
+          "content": ""
+        }
+      ],
+      "responseTimer": 1700003200,
+      "statusTimer": 1700003300,
+      "failedTimer": 0
+    }
+  ],
+  [
+    "ee6c6b342d1650c4edda83c17cf18f2b6a9ca5f34c251d1c949a3baa4c5841de",
+    {
+      "failedTimer": 1700002000,
+      "infoTimer": 0
+    }
+  ],
+  [
+    "e253d8c7e2d43e916f6af15e95bfbfb2f4883b72b32c57b8d485866025312932",
+    {
+      "infoTimer": 1700002100,
+      "loginBonus": {
+        "consecutiveLoginCount": 7,
+        "lastLoginTime": 1700002200,
+        "totalLoginCount": 7
+      }
+    }
+  ],
+  [
+    "defbfbc360d02b4de28514226910f67ae66a300d0e0dc59ac0379793fcea899d",
+    {
+      "counter": 1,
+      "failedTimer": 1700002300,
+      "loginBonus": {
+        "consecutiveLoginCount": 2,
+        "lastLoginTime": 1700002400,
+        "totalLoginCount": 9
+      }
+    }
+  ],
+  [
+    "67e32961f03e78c87109c9a2291afd91b9a45ea93389779ef419b9760ec1f936",
+    {
+      "counter": 5,
+      "loginBonus": {
+        "consecutiveLoginCount": 4,
+        "lastLoginTime": 1700002500,
+        "totalLoginCount": 58
+      }
+    }
+  ],
+  [
+    "2a31cffbf489e9201575a3c53602aaf3ad1f431406f9499ecfaa1e95dc01ad71",
+    {
+      "infoTimer": 0
+    }
+  ],
+  [
+    "34a4e5ebc1518046ac11170bb1099f9661dd08fd646d291b4120db2add772d78",
+    {
+      "counter": 3,
+      "infoTimer": 1700002600
+    }
+  ]
+]
