@@ -4,7 +4,6 @@ import * as Sentry from '@sentry/node'
 import { getPublicKey } from 'nostr-tools/pure'
 
 import { ExpressionCalculator } from '@/adapters/expression-calculator.js'
-import { FileMemoryStore } from '@/adapters/file-memory-store.js'
 import { MempoolBlockHeightProvider } from '@/adapters/http/block-height.js'
 import { createHttpClient } from '@/adapters/http/client.js'
 import { CoinGeckoCurrencyRateProvider } from '@/adapters/http/currency-rates.js'
@@ -17,6 +16,7 @@ import { NostrPublisher } from '@/adapters/nostr-publisher.js'
 import { NostrRelayClient } from '@/adapters/nostr-relay.js'
 import { EmojiReactionProvider } from '@/adapters/reactions.js'
 import { RedisKeyValueStore } from '@/adapters/redis.js'
+import { SqliteMemoryStore } from '@/adapters/sqlite-memory-store.js'
 import { StrfryRelayQuery } from '@/adapters/strfry.js'
 import { loadConfig } from '@/config/environment.js'
 import { SystemClock } from '@/core/clock.js'
@@ -80,7 +80,7 @@ export async function main(): Promise<void> {
     relay,
     publisher,
     commands,
-    memoryStore: new FileMemoryStore(config.memoryFile),
+    memoryStore: new SqliteMemoryStore(config.stateDbFile, config.memoryFile),
     relayQuery,
     currencyRates: new CoinGeckoCurrencyRateProvider(http),
     ...(healthcheck === undefined ? {} : { healthcheck }),

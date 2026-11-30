@@ -6,6 +6,7 @@ export const CONFIG_ENV_KEYS = [
   'PRIVATE_KEY_HEX',
   'ADMIN_HEX',
   'MEMORY_FILE',
+  'STATE_DB_FILE',
   'STRFRY_EXEC_PATH',
   'CHEVERETO_BASE_URL',
   'CHEVERETO_API_KEY',
@@ -23,6 +24,7 @@ export interface AppConfig {
   privateKeyHex: string
   adminHex: string
   memoryFile: string
+  stateDbFile: string
   strfryExecutable: string
   imageHost: {
     baseUrl: string
@@ -51,6 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     privateKeyHex,
     adminHex: env.ADMIN_HEX ?? '',
     memoryFile: env.MEMORY_FILE ?? './memory.json',
+    stateDbFile: env.STATE_DB_FILE ?? './memory.sqlite',
     strfryExecutable: env.STRFRY_EXEC_PATH ?? '/app/strfry',
     imageHost: {
       baseUrl: parseOptionalUrl(env.CHEVERETO_BASE_URL, 'CHEVERETO_BASE_URL'),

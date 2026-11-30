@@ -32,7 +32,8 @@ cp sample.env .env
 | `PRIVATE_KEY_HEX`  | BotのNostr秘密鍵       | 常に必須                     |
 | `RELAY_URL`        | 接続先relay            | 未指定時は `wss://yabu.me`   |
 | `ADMIN_HEX`        | rebootを許可する公開鍵 | rebootを使う場合             |
-| `MEMORY_FILE`      | state保存先            | 未指定時は `./memory.json`   |
+| `STATE_DB_FILE`    | state保存先（SQLite）  | 未指定時は `./memory.sqlite` |
+| `MEMORY_FILE`      | 旧JSON state（取込元） | 未指定時は `./memory.json`   |
 | `STRFRY_EXEC_PATH` | strfry executable      | relay統計を使う場合          |
 | `REDIS_URL`        | Redis接続先            | passport／push設定を使う場合 |
 | `MEILISEARCH_*`    | host、API key、index   | note検索を使う場合           |
@@ -42,6 +43,14 @@ cp sample.env .env
 | `TZ`               | timezoneとcron基準     | 未指定時は `Asia/Tokyo`      |
 
 全項目は [sample.env](./sample.env) を参照してください。
+
+### stateの保存とJSONからの移行
+
+stateは `STATE_DB_FILE` のSQLite（Node標準の `node:sqlite`）に保存します。
+起動時にSQLiteが未初期化で `MEMORY_FILE` が存在すれば、その内容を一度だけ取り込みます。
+元のJSONファイルは変更・削除しません。取込元と日時はSQLiteの `meta` tableに記録されます。
+取り込み後にJSONを更新しても再取り込みはされません。やり直す場合はbotを停止し、
+`memory.sqlite`（と `-wal`／`-shm`）を削除してから起動してください。
 
 ## 開発command
 
