@@ -131,7 +131,7 @@ commandの実行順と `runWhenAlreadyHandled` は外部挙動です。既存com
 
 ## State
 
-`memory.json` は従来互換の `[key, value][]` 形式で保存されます。schema versionがない既存dataはversion 0として読み込み、現行version 1へnormalizeされます。application内では次の型として扱います。
+stateは `STATE_DB_FILE` のSQLiteに保存されます（`meta`／`system_state`／`reminders`／`users` table、`PRAGMA user_version` でschemaを管理）。`MEMORY_FILE` の `memory.json` は初回起動時の取込元にすぎず、取り込み後は更新されないため最新のstateではありません。旧JSONは `[key, value][]` 形式で、schema versionがないdataはversion 0として読み込み、現行version 1へnormalizeされます。application内では次の型として扱います。
 
 ```ts
 interface BotState {
@@ -140,4 +140,4 @@ interface BotState {
 }
 ```
 
-保存はtemporary fileへのwriteとrenameでatomicに行います。既存fileを変更する場合は、legacy fixtureのload/save compatibility testを先に追加してください。
+保存は1つのtransactionで全tableを書き換えるため、途中で失敗しても前回の状態が残ります。接続は終了処理の最後に閉じます。stateの形や取り込み処理を変更する場合は、`src/adapters/fixtures/legacy-memory.json`（実dataの形を保った匿名fixture）を使ったload/save compatibility testを先に追加してください。
