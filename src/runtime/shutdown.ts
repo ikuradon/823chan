@@ -56,6 +56,13 @@ export function createShutdownController(dependencies: ShutdownDependencies): Sh
             failures
           )
         }
+        if (dependencies.memoryStore.close !== undefined) {
+          await runCleanupStep(
+            'memoryStore.close',
+            () => dependencies.memoryStore.close?.(),
+            failures
+          )
+        }
         if (failures.length > 0) {
           throw new AggregateError(failures, 'Botの終了処理に失敗しました')
         }

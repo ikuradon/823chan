@@ -593,6 +593,9 @@ describe('shutdown', () => {
         save: () => {
           calls.push('save')
         },
+        close: () => {
+          calls.push('memoryStore.close')
+        },
       },
       relay: {
         connect: async () => undefined,
@@ -628,7 +631,13 @@ describe('shutdown', () => {
     await shutdowns
     controller.saveState()
 
-    assert.deepEqual(calls, ['jobs.stop', 'save', 'relay.close', 'store.close'])
+    assert.deepEqual(calls, [
+      'jobs.stop',
+      'save',
+      'relay.close',
+      'store.close',
+      'memoryStore.close',
+    ])
   })
 
   it('job drainがtimeoutしても名前を記録してcleanupを継続する', async () => {
@@ -692,6 +701,7 @@ describe('shutdown', () => {
       ['memoryStore.save'],
       ['relay.close'],
       ['keyValueStore.close'],
+      ['memoryStore.close'],
       [...SHUTDOWN_CLEANUP_STEPS],
     ]
 
@@ -941,6 +951,7 @@ const SHUTDOWN_CLEANUP_STEPS = [
   'memoryStore.save',
   'relay.close',
   'keyValueStore.close',
+  'memoryStore.close',
 ] as const
 
 type ShutdownCleanupStep = (typeof SHUTDOWN_CLEANUP_STEPS)[number]
@@ -967,6 +978,7 @@ function shutdownFailureHarness(failingSteps: readonly ShutdownCleanupStep[]): {
         throw new Error('not used')
       },
       save: () => runStep('memoryStore.save'),
+      close: () => runStep('memoryStore.close'),
     },
     relay: {
       connect: async () => undefined,
