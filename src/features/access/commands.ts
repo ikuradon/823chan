@@ -23,10 +23,14 @@ export function createAccessCommands(dependencies: AccessCommandDependencies): C
         let message = '正しく処理できませんでした…'
         if (dependencies.keyValueStore !== undefined) {
           const expiresAt = addDays(context.clock.now(), 7).getTime()
-          await dependencies.keyValueStore.set(`passport-${context.event.pubkey}`, expiresAt)
-          message =
-            '通行許可証を発行しました！\n' +
-            `${format(expiresAt, 'yyyy-MM-dd HH:mm')} まで国外から書き込み可能になります！`
+          try {
+            await dependencies.keyValueStore.set(`passport-${context.event.pubkey}`, expiresAt)
+            message =
+              '通行許可証を発行しました！\n' +
+              `${format(expiresAt, 'yyyy-MM-dd HH:mm')} まで国外から書き込み可能になります！`
+          } catch {
+            // 書き込みに失敗したときは既定の失敗メッセージを返す
+          }
         }
         await context.reply(message)
         return 'handled'

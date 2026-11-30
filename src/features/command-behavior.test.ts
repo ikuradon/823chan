@@ -4,6 +4,7 @@ import type { Event } from 'nostr-tools/core'
 
 import { dispatchCommands } from '@/core/dispatcher.js'
 import { createDefaultSystemState, createDefaultUserState } from '@/core/state.js'
+import { createAccessCommands } from '@/features/access/commands.js'
 import { createCommandRegistry } from '@/features/registry.js'
 
 const commands = createCommandRegistry({
@@ -81,6 +82,21 @@ describe('command behavior', () => {
     assert.deepEqual(await execute('reboot'), ['誰？'])
   })
 
+  it('passportの書き込み失敗を返信で伝える', async () => {
+    const failingCommands = createAccessCommands({
+      adminHex: 'admin',
+      keyValueStore: {
+        set: async () => {
+          throw new Error('redis down')
+        },
+        close: async () => undefined,
+      },
+    })
+    assert.deepEqual(await execute('passport', { commands: failingCommands }), [
+      '正しく処理できませんでした…',
+    ])
+  })
+
   it('helpをregistry metadataから生成する', async () => {
     const message = (await execute('help'))[0] ?? ''
     assert.match(message, /やぶみちゃんです/)
@@ -91,10 +107,13 @@ describe('command behavior', () => {
 
 async function execute(
   content: string,
-  options: { user?: ReturnType<typeof createDefaultUserState> } = {}
+  options: {
+    user?: ReturnType<typeof createDefaultUserState>
+    commands?: ReturnType<typeof createAccessCommands>
+  } = {}
 ): Promise<string[]> {
   const replies: string[] = []
-  await dispatchCommands(commands, {
+  await dispatchCommands(options.commands ?? commands, {
     event: event(content),
     system: createDefaultSystemState(),
     user: options.user ?? createDefaultUserState(),
