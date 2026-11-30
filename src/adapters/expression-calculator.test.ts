@@ -36,6 +36,20 @@ describe('ExpressionCalculator', () => {
     assert.equal(await calculator.calculate('s(pi/2) + c(0) + e(0)'), '3')
     assert.equal(await calculator.calculate('a(1) / (pi / 4)'), '1')
     assert.equal(await calculator.calculate('l(e)'), '1')
+    assert.equal(await calculator.calculate('sin(pi)'), '0')
+  })
+
+  it('精度内で正確に表せる小数は整数へ丸めない', async () => {
+    assert.equal(await calculator.calculate('10^-36'), '1e-36')
+    assert.equal(await calculator.calculate('1 + 10^-36'), '1.000000000000000000000000000000000001')
+    assert.equal(
+      await calculator.calculate('-1 - 10^-36'),
+      '-1.000000000000000000000000000000000001'
+    )
+    assert.equal(
+      await calculator.calculate('1 + 10^-37'),
+      '1.0000000000000000000000000000000000001'
+    )
   })
 
   it('丸め・集約・角度変換・階乗を扱う', async () => {

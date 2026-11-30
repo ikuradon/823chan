@@ -21,6 +21,8 @@ const MAX_ABSOLUTE_EXPONENT = new CalculationDecimal(10_000)
 const MAX_FACTORIAL = 1_000
 const MAX_ROUNDING_PLACES = 100
 const DISPLAY_SNAP_TOLERANCE = new CalculationDecimal('1e-35')
+// 末尾が0の誤差（例: sin(pi) = 1.693…6209e-40 は39桁）も拾えるよう、精度より少し手前から寄せる
+const DISPLAY_SNAP_MIN_SIGNIFICANT_DIGITS = CalculationDecimal.precision - 1
 const TRIGONOMETRIC_SINGULARITY_TOLERANCE = new CalculationDecimal('1e-30')
 
 type CalculationValue = Decimal
@@ -519,10 +521,14 @@ function ensureFinite(value: CalculationValue): CalculationValue {
 }
 
 function formatResult(value: CalculationValue): string {
+  // 精度近くまで桁を使った値だけを丸め誤差とみなし、整数へ寄せる。
+  // 1 + 10^-36 のように精度内で正確に表せる小数はそのまま残す。
+  const usesFullPrecision = value.precision() >= DISPLAY_SNAP_MIN_SIGNIFICANT_DIGITS
   const nearestInteger = value.round()
-  const displayValue = value.minus(nearestInteger).abs().lessThan(DISPLAY_SNAP_TOLERANCE)
-    ? nearestInteger
-    : value
+  const displayValue =
+    usesFullPrecision && value.minus(nearestInteger).abs().lessThan(DISPLAY_SNAP_TOLERANCE)
+      ? nearestInteger
+      : value
   return displayValue.toString()
 }
 
