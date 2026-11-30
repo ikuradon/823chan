@@ -2,12 +2,14 @@ import { Decimal } from 'decimal.js'
 
 import type { Calculator } from '@/ports/external-services.js'
 
-// 表示は40桁。内部は10桁の保護桁を足して計算し、丸め誤差を表示桁より下に押し込む。
+// 表示は40桁。内部は保護桁を足した2つの精度で計算し、
+// 精度によって変わる部分を丸め誤差として見分ける。
 const DISPLAY_PRECISION = 40
-const CALCULATION_PRECISION = DISPLAY_PRECISION + 10
+const COARSE_PRECISION = DISPLAY_PRECISION + 10
+const FINE_PRECISION = DISPLAY_PRECISION + 20
 
 const CalculationDecimal = Decimal.clone({
-  precision: CALCULATION_PRECISION,
+  precision: COARSE_PRECISION,
   rounding: Decimal.ROUND_HALF_UP,
   modulo: Decimal.ROUND_DOWN,
   minE: -10_000,
@@ -24,10 +26,10 @@ const MAX_NUMERIC_DIGITS = 100
 const MAX_ABSOLUTE_EXPONENT = new CalculationDecimal(10_000)
 const MAX_FACTORIAL = 1_000
 const MAX_ROUNDING_PLACES = 100
-// 0付近の丸め誤差（例: sin(pi) ≒ 1e-50）は表示桁へ丸めても消えないため、整数へ寄せる。
-// 誤差は内部精度いっぱいまで桁を使うので、桁数の少ない正確な小数（10^-45 など）は寄せない。
+// 整数との差がこれ未満で、かつ精度を変えると差が大きく変わる（丸め誤差だけでできている）値を整数へ寄せる。
+// 例: sin(pi) は50桁で約1e-50、60桁で約1e-60になる。正確な小数や本物の小さい値は精度で変わらない。
 const DISPLAY_SNAP_TOLERANCE = new CalculationDecimal('1e-40')
-const DISPLAY_SNAP_MIN_SIGNIFICANT_DIGITS = CALCULATION_PRECISION - 5
+const ROUNDING_NOISE_RELATIVE_CHANGE = new CalculationDecimal('0.5')
 const TRIGONOMETRIC_SINGULARITY_TOLERANCE = new CalculationDecimal('1e-30')
 
 type CalculationValue = Decimal
@@ -74,8 +76,18 @@ export class ExpressionCalculator implements Calculator {
 
 export function evaluateExpression(input: string): string {
   const tokens = tokenize(input)
-  const result = new ExpressionParser(tokens).parse()
-  return formatResult(result)
+  const coarse = evaluateWithPrecision(tokens, COARSE_PRECISION)
+  const fine = evaluateWithPrecision(tokens, FINE_PRECISION)
+  return formatResult(coarse, fine)
+}
+
+function evaluateWithPrecision(tokens: readonly Token[], precision: number): CalculationValue {
+  CalculationDecimal.set({ precision })
+  try {
+    return new ExpressionParser(tokens).parse()
+  } finally {
+    CalculationDecimal.set({ precision: COARSE_PRECISION })
+  }
 }
 
 class ExpressionParser {
@@ -179,7 +191,7 @@ class ExpressionParser {
         return this.withNesting(() => this.parseFunctionCall(identifier))
       }
 
-      const constant = CONSTANTS.get(identifier)
+      const constant = constants().get(identifier)
       if (constant === undefined) {
         calculationError(`不明な定数です: ${identifier}`)
       }
@@ -270,15 +282,29 @@ class ExpressionParser {
   }
 }
 
-const PI = CalculationDecimal.acos(-1)
-const E = CalculationDecimal.exp(1)
-const CONSTANTS = new Map<string, CalculationValue>([
-  ['pi', PI],
-  ['π', PI],
-  ['e', E],
-  ['tau', PI.times(2)],
-  ['phi', new CalculationDecimal(5).sqrt().plus(1).dividedBy(2)],
-])
+const constantsByPrecision = new Map<number, ReadonlyMap<string, CalculationValue>>()
+
+/** 現在の計算精度で求めた定数。精度ごとに一度だけ計算する。 */
+function constants(): ReadonlyMap<string, CalculationValue> {
+  const precision = CalculationDecimal.precision
+  let cached = constantsByPrecision.get(precision)
+  if (cached === undefined) {
+    const pi = CalculationDecimal.acos(-1)
+    cached = new Map<string, CalculationValue>([
+      ['pi', pi],
+      ['π', pi],
+      ['e', CalculationDecimal.exp(1)],
+      ['tau', pi.times(2)],
+      ['phi', new CalculationDecimal(5).sqrt().plus(1).dividedBy(2)],
+    ])
+    constantsByPrecision.set(precision, cached)
+  }
+  return cached
+}
+
+function pi(): CalculationValue {
+  return constants().get('pi')!
+}
 
 const FUNCTIONS = createFunctions()
 
@@ -369,8 +395,8 @@ function createFunctions(): ReadonlyMap<string, FunctionDefinition> {
     return CalculationDecimal.clamp(value!, minimum!, maximum!)
   })
 
-  define(['rad', 'radians'], 1, 1, ([degrees]) => degrees!.times(PI).dividedBy(180))
-  define(['deg', 'degrees'], 1, 1, ([radians]) => radians!.times(180).dividedBy(PI))
+  define(['rad', 'radians'], 1, 1, ([degrees]) => degrees!.times(pi()).dividedBy(180))
+  define(['deg', 'degrees'], 1, 1, ([radians]) => radians!.times(180).dividedBy(pi()))
   define(['percent'], 1, 1, ([value]) => value!.dividedBy(100))
   define(['fact', 'factorial'], 1, 1, ([value]) => factorial(value!))
   define(['mod'], 2, 2, ([value, divisor]) => value!.modulo(divisor!))
@@ -525,14 +551,18 @@ function ensureFinite(value: CalculationValue): CalculationValue {
   return value
 }
 
-function formatResult(value: CalculationValue): string {
-  const nearestInteger = value.round()
+function formatResult(coarse: CalculationValue, fine: CalculationValue): string {
+  const nearestInteger = fine.round()
+  const fineOffset = fine.minus(nearestInteger)
+  const coarseOffset = coarse.minus(nearestInteger)
   const isRoundingNoise =
-    value.precision() >= DISPLAY_SNAP_MIN_SIGNIFICANT_DIGITS &&
-    value.minus(nearestInteger).abs().lessThan(DISPLAY_SNAP_TOLERANCE)
-  return (
-    isRoundingNoise ? nearestInteger : value.toSignificantDigits(DISPLAY_PRECISION)
-  ).toString()
+    !fineOffset.isZero() &&
+    fineOffset.abs().lessThan(DISPLAY_SNAP_TOLERANCE) &&
+    coarseOffset
+      .minus(fineOffset)
+      .abs()
+      .greaterThan(fineOffset.abs().times(ROUNDING_NOISE_RELATIVE_CHANGE))
+  return (isRoundingNoise ? nearestInteger : fine.toSignificantDigits(DISPLAY_PRECISION)).toString()
 }
 
 function calculationError(message: string): never {

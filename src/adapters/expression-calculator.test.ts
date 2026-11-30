@@ -55,6 +55,14 @@ describe('ExpressionCalculator', () => {
       '1.000000000000000000000000000000000000001'
     )
     assert.equal(await calculator.calculate('10^-45'), '1e-45')
+    assert.equal(
+      await calculator.calculate('1.234567890123456789012345678901234567890123456789e-45'),
+      '1.23456789012345678901234567890123456789e-45'
+    )
+    assert.equal(
+      await calculator.calculate('(1 / 3) * 10^-45'),
+      '3.333333333333333333333333333333333333333e-46'
+    )
   })
 
   it('丸め・集約・角度変換・階乗を扱う', async () => {
