@@ -15,7 +15,7 @@
     "format:check": "prettier --check .",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "test": "TZ=Asia/Tokyo node --import tsx --test \"src/**/*.test.ts\"",
     "test:integration": "node --import tsx scripts/integration-smoke.ts",
     "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run build"
   },
