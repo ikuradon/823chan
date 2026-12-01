@@ -85,6 +85,52 @@ describe('runtime subscriptions', () => {
     assert.deepEqual(posts, ['👋', '準備完了！\nduration: 10sec.'])
     assert.equal(state.users.has('author'), true)
   })
+
+  it('stopで受付を止め、実行中のhandlerを上限付きで待つ', async () => {
+    const relay = new FakeRelay()
+    const replies: string[] = []
+    let releaseHandler: () => void = () => undefined
+    const handlerGate = new Promise<void>((resolve) => {
+      releaseHandler = resolve
+    })
+    const subscriptions = registerSubscriptions({
+      relay,
+      publisher: {
+        reply: async (content) => {
+          replies.push(content)
+        },
+        post: async () => undefined,
+        reaction: async () => undefined,
+      },
+      commands: [
+        defineCommand({
+          name: 'slow',
+          match: (content) => content.match(/\bslow\b/i),
+          handle: async (context) => {
+            await handlerGate
+            await context.reply('done')
+            return 'handled'
+          },
+        }),
+      ],
+      state: { system: createDefaultSystemState(), users: new Map() },
+      clock: { now: () => new Date(1_000_000), unixTime: () => 1_000 },
+      random: { next: () => 0.5 },
+      logger: { info: () => undefined, error: () => undefined },
+      botPublicKey: 'bot',
+      startedAtUnixTime: 990,
+      requestShutdown: () => undefined,
+    })
+
+    const running = relay.subscriptions[1]?.handlers.onEvent(event({ content: 'slow' }))
+    assert.deepEqual(await subscriptions.stop(10), { timedOutHandlers: 1 })
+    assert.equal(relay.closedSubscriptions, 2)
+
+    await relay.subscriptions[1]?.handlers.onEvent(event({ id: 'late', content: 'slow' }))
+    releaseHandler()
+    await running
+    assert.deepEqual(replies, ['done'])
+  })
 })
 
 describe('runtime jobs', () => {
@@ -606,6 +652,12 @@ describe('shutdown', () => {
           calls.push('relay.close')
         },
       },
+      subscriptions: {
+        stop: async () => {
+          calls.push('subscriptions.stop')
+          return { timedOutHandlers: 0 }
+        },
+      },
       jobs: {
         stop: async () => {
           calls.push('jobs.stop')
@@ -623,15 +675,16 @@ describe('shutdown', () => {
     })
 
     const shutdowns = Promise.all([controller.shutdown('first'), controller.shutdown('second')])
-    await Promise.resolve()
+    await new Promise((resolve) => setImmediate(resolve))
 
-    assert.deepEqual(calls, ['jobs.stop'])
+    assert.deepEqual(calls, ['subscriptions.stop', 'jobs.stop'])
 
     finishJobDrain()
     await shutdowns
     controller.saveState()
 
     assert.deepEqual(calls, [
+      'subscriptions.stop',
       'jobs.stop',
       'save',
       'relay.close',
@@ -662,6 +715,12 @@ describe('shutdown', () => {
           calls.push('relay.close')
         },
       },
+      subscriptions: {
+        stop: async () => {
+          calls.push('subscriptions.stop')
+          return { timedOutHandlers: 0 }
+        },
+      },
       jobs: {
         stop: async () => {
           calls.push('jobs.stop')
@@ -684,7 +743,13 @@ describe('shutdown', () => {
 
     await controller.shutdown('test')
 
-    assert.deepEqual(calls, ['jobs.stop', 'save', 'relay.close', 'store.close'])
+    assert.deepEqual(calls, [
+      'subscriptions.stop',
+      'jobs.stop',
+      'save',
+      'relay.close',
+      'store.close',
+    ])
     assert.deepEqual(errors, [
       {
         message: '実行中のcron jobの終了待機がtimeoutしました',
@@ -697,6 +762,7 @@ describe('shutdown', () => {
 
   it('cleanupの単一・複数失敗時も全stepを実行してAggregateErrorを返す', async () => {
     const failureCases: ShutdownCleanupStep[][] = [
+      ['subscriptions.stop'],
       ['jobs.stop'],
       ['memoryStore.save'],
       ['relay.close'],
@@ -868,6 +934,7 @@ class FakeRelay implements RelayClient {
     filters: readonly Filter[]
     handlers: RelaySubscriptionHandlers
   }> = []
+  closedSubscriptions = 0
 
   connect(): Promise<void> {
     return Promise.resolve()
@@ -883,7 +950,11 @@ class FakeRelay implements RelayClient {
 
   subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): { close(): void } {
     this.subscriptions.push({ filters, handlers })
-    return { close: () => undefined }
+    return {
+      close: () => {
+        this.closedSubscriptions += 1
+      },
+    }
   }
 
   close(): void {}
@@ -947,6 +1018,7 @@ function taskContext(): TaskContext {
 }
 
 const SHUTDOWN_CLEANUP_STEPS = [
+  'subscriptions.stop',
   'jobs.stop',
   'memoryStore.save',
   'relay.close',
@@ -986,6 +1058,12 @@ function shutdownFailureHarness(failingSteps: readonly ShutdownCleanupStep[]): {
       publish: async () => 'ok',
       subscribe: () => ({ close: () => undefined }),
       close: () => runStep('relay.close'),
+    },
+    subscriptions: {
+      stop: async () => {
+        runStep('subscriptions.stop')
+        return { timedOutHandlers: 0 }
+      },
     },
     jobs: {
       stop: async () => {

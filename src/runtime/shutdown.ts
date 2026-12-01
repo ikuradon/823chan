@@ -4,11 +4,13 @@ import type { Logger } from '@/ports/logger.js'
 import type { MemoryStore } from '@/ports/memory-store.js'
 import type { RelayClient } from '@/ports/relay-client.js'
 import type { RegisteredJobs } from '@/runtime/jobs.js'
+import type { RegisteredSubscriptions } from '@/runtime/subscriptions.js'
 
 export interface ShutdownDependencies {
   state: BotState
   memoryStore: MemoryStore
   relay: RelayClient
+  subscriptions: RegisteredSubscriptions
   jobs: RegisteredJobs
   keyValueStore?: KeyValueStore
   logger: Logger
@@ -37,6 +39,17 @@ export function createShutdownController(dependencies: ShutdownDependencies): Sh
       shutdownPromise ??= (async () => {
         dependencies.logger.info(`Botを終了します: ${reason}`)
         const failures: Error[] = []
+        // 先に購読の受付を止め、実行中のhandlerがstateを書き終えてから保存する
+        const subscriptionResult = await runCleanupStep(
+          'subscriptions.stop',
+          () => dependencies.subscriptions.stop(),
+          failures
+        )
+        if (subscriptionResult !== undefined && subscriptionResult.timedOutHandlers > 0) {
+          dependencies.logger.error('実行中のevent handlerの終了待機がtimeoutしました', {
+            handlers: subscriptionResult.timedOutHandlers,
+          })
+        }
         const drainResult = await runCleanupStep(
           'jobs.stop',
           () => dependencies.jobs.stop(),

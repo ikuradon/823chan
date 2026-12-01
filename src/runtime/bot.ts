@@ -13,7 +13,7 @@ import type { Publisher } from '@/ports/publisher.js'
 import type { RelayClient } from '@/ports/relay-client.js'
 import { registerJobs, type RegisteredJobs } from '@/runtime/jobs.js'
 import { createShutdownController } from '@/runtime/shutdown.js'
-import { registerSubscriptions } from '@/runtime/subscriptions.js'
+import { registerSubscriptions, type RegisteredSubscriptions } from '@/runtime/subscriptions.js'
 
 export interface ProcessController {
   once(event: 'SIGINT' | 'SIGHUP' | 'SIGTERM' | 'exit', listener: () => void): void
@@ -43,11 +43,19 @@ export async function startBot(dependencies: BotDependencies): Promise<void> {
   const state = dependencies.memoryStore.load()
   const processController = dependencies.processController ?? process
   let registeredJobs: RegisteredJobs | undefined
+  let registeredSubscriptions: RegisteredSubscriptions | undefined
 
   const shutdown = createShutdownController({
     state,
     memoryStore: dependencies.memoryStore,
     relay: dependencies.relay,
+    subscriptions: {
+      async stop(timeoutMs) {
+        return registeredSubscriptions === undefined
+          ? { timedOutHandlers: 0 }
+          : registeredSubscriptions.stop(timeoutMs)
+      },
+    },
     jobs: {
       async stop(timeoutMs) {
         return registeredJobs === undefined
@@ -99,7 +107,7 @@ export async function startBot(dependencies: BotDependencies): Promise<void> {
       logger: dependencies.logger,
       timezone: dependencies.timezone,
     })
-    registerSubscriptions({
+    registeredSubscriptions = registerSubscriptions({
       relay: dependencies.relay,
       publisher: dependencies.publisher,
       commands: dependencies.commands,
