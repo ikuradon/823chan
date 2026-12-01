@@ -44,6 +44,9 @@ cp sample.env .env
 
 全項目は [sample.env](./sample.env) を参照してください。
 
+`MEILISEARCH_API_KEY` は以前はcodeに固定されていた検索用のkeyで、今は `.env` で渡します。未設定だと起動時に `[config] MEILISEARCH_API_KEY が未設定です` と出て、note検索は認証なしで問い合わせます（認証が必要なMeilisearchでは検索が失敗します）。
+`STATE_DB_FILE` と `MEMORY_FILE` は空にすると既定値を使います。`STATE_DB_FILE` に `:memory:` や `file:` URIは指定できません（再起動でstateが消えるため）。
+
 ### stateの保存とJSONからの移行
 
 stateは `STATE_DB_FILE` のSQLite（Node標準の `node:sqlite`）に保存します。
@@ -51,6 +54,11 @@ stateは `STATE_DB_FILE` のSQLite（Node標準の `node:sqlite`）に保存し�
 元のJSONファイルは変更・削除しません。取込元と日時はSQLiteの `meta` tableに記録されます。
 取り込み後にJSONを更新しても再取り込みはされません。やり直す場合はbotを停止し、
 `memory.sqlite`（と `-wal`／`-shm`）を削除してから起動してください。
+旧JSONが読めない（権限がない、directoryであるなど）ときは、空のstateで移行済みにせず起動を止めます。
+
+バックアップはbotを停止してから `memory.sqlite` をコピーするか、稼働中なら
+`sqlite3 memory.sqlite ".backup backup.sqlite"` のようにSQLiteのbackup APIを使ってください。
+WAL modeのため、稼働中に `memory.sqlite` だけをコピーすると `-wal` にある最新の変更が欠けます。
 
 ## 開発command
 
