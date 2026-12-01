@@ -1,5 +1,7 @@
 import 'dotenv/config'
 
+import { isNonPersistentSqlitePath } from '@/adapters/sqlite-memory-store.js'
+
 export const CONFIG_ENV_KEYS = [
   'TZ',
   'RELAY_URL',
@@ -52,8 +54,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     relayUrl: parseUrl(env.RELAY_URL ?? 'wss://yabu.me', 'RELAY_URL', ['ws:', 'wss:']),
     privateKeyHex,
     adminHex: env.ADMIN_HEX ?? '',
-    memoryFile: env.MEMORY_FILE ?? './memory.json',
-    stateDbFile: env.STATE_DB_FILE ?? './memory.sqlite',
+    memoryFile: optionalString(env.MEMORY_FILE) ?? './memory.json',
+    stateDbFile: parseStateDbFile(optionalString(env.STATE_DB_FILE) ?? './memory.sqlite'),
     strfryExecutable: env.STRFRY_EXEC_PATH ?? '/app/strfry',
     imageHost: {
       baseUrl: parseOptionalUrl(env.CHEVERETO_BASE_URL, 'CHEVERETO_BASE_URL'),
@@ -70,6 +72,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     timezone: env.TZ ?? 'Asia/Tokyo',
   }
+}
+
+/** 起動時に知らせるべき設定の不足。起動は止めない。 */
+export function configWarnings(config: AppConfig): string[] {
+  const warnings: string[] = []
+  if (config.meilisearch.apiKey === undefined) {
+    warnings.push(
+      'MEILISEARCH_API_KEY が未設定です。note検索は認証なしでMeilisearchへ問い合わせます'
+    )
+  }
+  return warnings
+}
+
+function parseStateDbFile(value: string): string {
+  if (isNonPersistentSqlitePath(value)) {
+    throw new Error('STATE_DB_FILE にはファイルのpathを指定してください（:memory: は使えません）')
+  }
+  return value
 }
 
 function optionalUrl(

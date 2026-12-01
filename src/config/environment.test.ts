@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
-import { CONFIG_ENV_KEYS, loadConfig } from '@/config/environment.js'
+import { CONFIG_ENV_KEYS, configWarnings, loadConfig } from '@/config/environment.js'
 
 const privateKeyHex = '01'.repeat(32)
 
@@ -37,6 +37,31 @@ describe('loadConfig', () => {
 
     assert.equal(config.redisUrl, undefined)
     assert.equal(config.healthcheckUrl, undefined)
+  })
+
+  it('state保存先とJSONの空文字は既定値に戻し、一時DBは拒否する', () => {
+    const config = loadConfig({
+      PRIVATE_KEY_HEX: privateKeyHex,
+      STATE_DB_FILE: '',
+      MEMORY_FILE: ' ',
+    })
+    assert.equal(config.stateDbFile, './memory.sqlite')
+    assert.equal(config.memoryFile, './memory.json')
+
+    for (const value of [':memory:', 'file::memory:', 'file:memory.sqlite?mode=memory']) {
+      assert.throws(
+        () => loadConfig({ PRIVATE_KEY_HEX: privateKeyHex, STATE_DB_FILE: value }),
+        /STATE_DB_FILE/
+      )
+    }
+  })
+
+  it('MEILISEARCH_API_KEYが無ければ起動時の警告に出す', () => {
+    const withoutKey = loadConfig({ PRIVATE_KEY_HEX: privateKeyHex })
+    assert.match(configWarnings(withoutKey).join('\n'), /MEILISEARCH_API_KEY/)
+
+    const withKey = loadConfig({ PRIVATE_KEY_HEX: privateKeyHex, MEILISEARCH_API_KEY: 'key' })
+    assert.deepEqual(configWarnings(withKey), [])
   })
 
   it('sample.envに全config keyが記載されている', () => {

@@ -18,7 +18,7 @@ import { EmojiReactionProvider } from '@/adapters/reactions.js'
 import { RedisKeyValueStore } from '@/adapters/redis.js'
 import { SqliteMemoryStore } from '@/adapters/sqlite-memory-store.js'
 import { StrfryRelayQuery } from '@/adapters/strfry.js'
-import { loadConfig } from '@/config/environment.js'
+import { configWarnings, loadConfig } from '@/config/environment.js'
 import { SystemClock } from '@/core/clock.js'
 import { systemRandom } from '@/core/random.js'
 import { createCommandRegistry } from '@/features/registry.js'
@@ -29,6 +29,9 @@ import { startBot } from '@/runtime/bot.js'
 export async function main(): Promise<void> {
   const config = loadConfig()
   process.env.TZ = config.timezone
+  for (const warning of configWarnings(config)) {
+    consoleLogger.error(`[config] ${warning}`)
+  }
 
   if (config.sentryDsn !== undefined) {
     Sentry.init({
