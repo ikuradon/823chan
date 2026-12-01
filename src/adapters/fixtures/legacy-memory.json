@@ -154,6 +154,14 @@
             ]
           ],
           "content": ""
+        },
+        {
+          "remindAt": 1700000700000,
+          "eventId": "7aa2c75d75113aec82d1d316e55ec340f3ad7ecabb23863cbc4797fefdfbd014",
+          "eventPubkey": "c39331fd655f3054c25b4b24286f1ca26bd1c4bc75dd652d609fe579082e94f7",
+          "eventKind": null,
+          "eventTags": null,
+          "content": null
         }
       ],
       "responseTimer": 1700003200,
@@ -213,6 +221,14 @@
     {
       "counter": 3,
       "infoTimer": 1700002600
+    }
+  ],
+  [
+    "c39331fd655f3054c25b4b24286f1ca26bd1c4bc75dd652d609fe579082e94f7",
+    {
+      "counter": null,
+      "failedTimer": 1700002700,
+      "loginBonus": null
     }
   ]
 ]

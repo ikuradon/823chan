@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, it } from 'node:test'
 
-import { FileMemoryStore } from '@/adapters/file-memory-store.js'
 import { SqliteMemoryStore } from '@/adapters/sqlite-memory-store.js'
 import { type BotState, createDefaultSystemState, createDefaultUserState } from '@/core/state.js'
 
@@ -102,24 +102,129 @@ describe('SqliteMemoryStore', () => {
 
     assert.deepEqual(reloaded, imported)
   })
-  it('旧形式のJSON fixtureを取り込み、JSONのloadと一致したままround-tripする', () => {
+  it('旧形式のJSON fixtureの値を欠落なく取り込み、再起動後も同じ値を読む', () => {
     const directory = temporaryDirectory()
     const databaseFile = join(directory, 'memory.sqlite')
     const jsonFile = join(directory, 'memory.json')
     copyFileSync(legacyFixture, jsonFile)
-    const expected = new FileMemoryStore(jsonFile).load()
-    assert.equal(expected.users.size, 12)
-    assert.equal(expected.system.reminderList.length, 9)
 
-    const store = openStore(databaseFile, jsonFile)
-    const imported = store.load()
-    assert.deepStrictEqual(imported, expected)
-    store.save(imported)
+    const first = openStore(databaseFile, jsonFile)
+    const imported = first.load()
+    first.close()
+    assertLegacyFixtureState(imported)
+
+    const restarted = openStore(databaseFile, jsonFile)
+    const reloaded = restarted.load()
+    assertLegacyFixtureState(reloaded)
+    restarted.save(reloaded)
+    restarted.close()
+    assertLegacyFixtureState(openStore(databaseFile).load())
+  })
+
+  it('保存の途中で失敗したら、再オープン後も前の状態が残る', () => {
+    const databaseFile = join(temporaryDirectory(), 'memory.sqlite')
+    const store = openStore(databaseFile)
+    const state = store.load()
+    state.users.set('kept', { ...createDefaultUserState(), counter: 1 })
+    store.save(state)
     store.close()
 
-    assert.deepStrictEqual(openStore(databaseFile, jsonFile).load(), expected)
+    const database = new DatabaseSync(databaseFile)
+    database.exec(`CREATE TRIGGER inject_failure BEFORE INSERT ON users WHEN NEW.pubkey = 'boom'
+      BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+    database.close()
+
+    const writer = openStore(databaseFile)
+    const next = writer.load()
+    next.system.statusTimer = 99
+    next.users.set('kept', { ...createDefaultUserState(), counter: 2 })
+    next.users.set('boom', createDefaultUserState())
+    assert.throws(() => writer.save(next), /injected failure/)
+    writer.close()
+
+    const reopened = openStore(databaseFile).load()
+    assert.equal(reopened.system.statusTimer, 0)
+    assert.deepEqual([...reopened.users], [['kept', { ...createDefaultUserState(), counter: 1 }]])
+  })
+
+  it('一時DBになるpathを拒否し、読めない旧JSONは新規初期化しない', () => {
+    for (const value of ['', ' ', ':memory:', 'file::memory:']) {
+      assert.throws(() => new SqliteMemoryStore(value), /永続するファイル/)
+    }
+
+    const directory = temporaryDirectory()
+    const databaseFile = join(directory, 'memory.sqlite')
+    const unreadable = join(directory, 'memory.json')
+    mkdirSync(unreadable)
+    assert.throws(() => openStore(databaseFile, unreadable).load(), { code: 'EISDIR' })
+    assert.equal(readMeta(databaseFile, 'initialized_at'), undefined)
   })
 })
+
+function assertLegacyFixtureState(state: BotState): void {
+  assert.deepEqual(state.system.himawariCache, {
+    lastHimawariDate: 1_700_003_000,
+    lastHimawariUrl: 'https://example.com/himawari/dummy.png',
+  })
+  assert.deepEqual(state.system.currencyData, {
+    updateAt: 1_700_003_100,
+    btc2usd: 12_345.678,
+    btc2jpy: 1_234_567.89,
+    usd2jpy: 0.5,
+  })
+  assert.equal(state.system.schemaVersion, 1)
+  assert.equal(state.system.responseTimer, 1_700_003_200)
+  assert.equal(state.system.statusTimer, 1_700_003_300)
+
+  const reminders = state.system.reminderList
+  assert.equal(reminders.length, 10)
+  // 旧形式: eventKind/eventTags/contentが無い。16桁のミリ秒時刻も精度を落とさない
+  assert.deepEqual(reminders[2], {
+    remindAt: 8_000_000_000_000_000,
+    eventId: fixtureHash('event:r3'),
+    eventPubkey: fixtureHash('user:3'),
+    eventKind: 1,
+    eventTags: [],
+    content: '',
+  })
+  assert.equal(reminders[1]?.remindAt, 170_000_000_012_345)
+  assert.equal(reminders[3]?.content, 'ダミーのリマインド本文その一')
+  assert.deepEqual(reminders[8]?.eventTags, [
+    ['e', fixtureHash('event:root9'), 'wss://relay.example.com', 'root', fixtureHash('user:10')],
+    ['e', fixtureHash('event:reply9'), 'wss://relay.example.com', 'reply', fixtureHash('user:11')],
+  ])
+  // nullは既定値になる
+  assert.deepEqual(reminders[9], {
+    remindAt: 1_700_000_700_000,
+    eventId: fixtureHash('event:r10'),
+    eventPubkey: fixtureHash('user:12'),
+    eventKind: 1,
+    eventTags: [],
+    content: '',
+  })
+
+  assert.equal(state.users.size, 13)
+  assert.deepEqual(state.users.get(fixtureHash('user:0')), createDefaultUserState())
+  assert.deepEqual(state.users.get(fixtureHash('user:4')), {
+    ...createDefaultUserState(),
+    loginBonus: { lastLoginTime: 1_700_001_600, consecutiveLoginCount: 1, totalLoginCount: 1 },
+  })
+  assert.deepEqual(state.users.get(fixtureHash('user:5')), {
+    counter: 2,
+    failedTimer: 1_700_001_700,
+    infoTimer: 1_700_001_800,
+    loginBonus: { lastLoginTime: 1_700_001_900, consecutiveLoginCount: 123, totalLoginCount: 1234 },
+  })
+  assert.deepEqual(state.users.get(fixtureHash('user:12')), {
+    ...createDefaultUserState(),
+    failedTimer: 1_700_002_700,
+  })
+  assert.equal([...state.users.values()].filter((user) => user.loginBonus !== undefined).length, 7)
+}
+
+function fixtureHash(label: string): string {
+  return createHash('sha256').update(`823chan-fixture:${label}`).digest('hex')
+}
 
 function openStore(databaseFile: string, legacyJsonFile?: string): SqliteMemoryStore {
   const store = new SqliteMemoryStore(databaseFile, legacyJsonFile)

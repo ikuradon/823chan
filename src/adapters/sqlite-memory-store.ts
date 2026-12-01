@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { FileMemoryStore } from '@/adapters/file-memory-store.js'
+import { parseLegacyMemory } from '@/adapters/file-memory-store.js'
 import {
   type BotState,
   createDefaultSystemState,
@@ -14,6 +14,12 @@ import {
 import type { MemoryStore } from '@/ports/memory-store.js'
 
 const SCHEMA_VERSION = 1
+
+/** 空文字・:memory:・file: URIはSQLiteが一時DBやURIとして扱い、再起動で中身が残らない。 */
+export function isNonPersistentSqlitePath(value: string): boolean {
+  const normalized = value.trim()
+  return normalized.length === 0 || normalized === ':memory:' || normalized.startsWith('file:')
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -93,7 +99,14 @@ export class SqliteMemoryStore implements MemoryStore {
   constructor(
     private readonly databaseFile: string,
     private readonly legacyJsonFile?: string
-  ) {}
+  ) {
+    if (isNonPersistentSqlitePath(databaseFile)) {
+      throw new Error(`stateの保存先には永続するファイルのpathが必要です: '${databaseFile}'`)
+    }
+    if (legacyJsonFile !== undefined && legacyJsonFile.trim().length === 0) {
+      throw new Error('旧JSONのpathが空です')
+    }
+  }
 
   load(): BotState {
     const database = this.open()
@@ -151,11 +164,21 @@ export class SqliteMemoryStore implements MemoryStore {
   }
 
   private loadInitialState(): BotState & { importedFrom?: string } {
-    if (this.legacyJsonFile !== undefined && fs.existsSync(this.legacyJsonFile)) {
-      const state = new FileMemoryStore(this.legacyJsonFile).load()
-      return { ...state, importedFrom: path.resolve(this.legacyJsonFile) }
+    const emptyState = { system: createDefaultSystemState(), users: new Map<string, UserState>() }
+    if (this.legacyJsonFile === undefined) {
+      return emptyState
     }
-    return { system: createDefaultSystemState(), users: new Map() }
+    let text: string
+    try {
+      text = fs.readFileSync(this.legacyJsonFile, 'utf8')
+    } catch (error) {
+      // 無いときだけ新規に始める。権限などで読めないときは移行済みと確定させずに止める。
+      if (isErrnoException(error) && error.code === 'ENOENT') {
+        return emptyState
+      }
+      throw error
+    }
+    return { ...parseLegacyMemory(text), importedFrom: path.resolve(this.legacyJsonFile) }
   }
 
   private read(): BotState {
@@ -292,4 +315,8 @@ function writeUsers(database: DatabaseSync, users: Map<string, UserState>): void
       user.loginBonus?.totalLoginCount ?? null
     )
   }
+}
+
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error
 }

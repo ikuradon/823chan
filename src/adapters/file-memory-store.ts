@@ -22,28 +22,7 @@ export class FileMemoryStore implements MemoryStore {
       return emptyState
     }
 
-    const raw: unknown = JSON.parse(fs.readFileSync(this.filePath, 'utf8'))
-    if (!Array.isArray(raw)) {
-      throw new Error('memory fileのrootはentry配列である必要があります')
-    }
-
-    let system = createDefaultSystemState()
-    const users = new Map<string, ReturnType<typeof normalizeUserState>>()
-
-    for (const entry of raw) {
-      if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string') {
-        throw new Error('memory fileに不正なentryがあります')
-      }
-
-      const [key, value] = entry
-      if (key === '_') {
-        system = normalizeSystemState(value)
-      } else {
-        users.set(key, normalizeUserState(value))
-      }
-    }
-
-    return { system, users }
+    return parseLegacyMemory(fs.readFileSync(this.filePath, 'utf8'))
   }
 
   save(state: BotState): void {
@@ -63,4 +42,30 @@ export class FileMemoryStore implements MemoryStore {
       throw error
     }
   }
+}
+
+/** 旧JSON（`[key, value][]` 形式）を読み取る。副作用はない。 */
+export function parseLegacyMemory(text: string): BotState {
+  const raw: unknown = JSON.parse(text)
+  if (!Array.isArray(raw)) {
+    throw new Error('memory fileのrootはentry配列である必要があります')
+  }
+
+  let system = createDefaultSystemState()
+  const users = new Map<string, ReturnType<typeof normalizeUserState>>()
+
+  for (const entry of raw) {
+    if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string') {
+      throw new Error('memory fileに不正なentryがあります')
+    }
+
+    const [key, value] = entry
+    if (key === '_') {
+      system = normalizeSystemState(value)
+    } else {
+      users.set(key, normalizeUserState(value))
+    }
+  }
+
+  return { system, users }
 }
