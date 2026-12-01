@@ -45,7 +45,7 @@ cp sample.env .env
 全項目は [sample.env](./sample.env) を参照してください。
 
 `MEILISEARCH_API_KEY` は以前はcodeに固定されていた検索用のkeyで、今は `.env` で渡します。未設定だと起動時に `[config] MEILISEARCH_API_KEY が未設定です` と出て、note検索は認証なしで問い合わせます（認証が必要なMeilisearchでは検索が失敗します）。
-`STATE_DB_FILE` と `MEMORY_FILE` は空にすると既定値を使います。`STATE_DB_FILE` に `:memory:` や `file:` URIは指定できません（再起動でstateが消えるため）。
+`STATE_DB_FILE` と `MEMORY_FILE` は空（空白のみを含む）にすると既定値を使います。値は前後の空白も含めて書いたとおりのpathとして扱います。`STATE_DB_FILE` に `:memory:` や `file:` URIは指定できません（再起動でstateが消えるため）。
 
 ### stateの保存とJSONからの移行
 
@@ -53,12 +53,16 @@ stateは `STATE_DB_FILE` のSQLite（Node標準の `node:sqlite`）に保存し�
 起動時にSQLiteが未初期化で `MEMORY_FILE` が存在すれば、その内容を一度だけ取り込みます。
 元のJSONファイルは変更・削除しません。取込元と日時はSQLiteの `meta` tableに記録されます。
 取り込み後にJSONを更新しても再取り込みはされません。やり直す場合はbotを停止し、
-`memory.sqlite`（と `-wal`／`-shm`）を削除してから起動してください。
+`STATE_DB_FILE` に指定したfile（既定は `memory.sqlite`）と、同じ名前に `-wal`／`-shm` の付いたfileを削除してから起動してください。
 旧JSONが読めない（権限がない、directoryであるなど）ときは、空のstateで移行済みにせず起動を止めます。
 
-バックアップはbotを停止してから `memory.sqlite` をコピーするか、稼働中なら
-`sqlite3 memory.sqlite ".backup backup.sqlite"` のようにSQLiteのbackup APIを使ってください。
-WAL modeのため、稼働中に `memory.sqlite` だけをコピーすると `-wal` にある最新の変更が欠けます。
+バックアップも `STATE_DB_FILE` に指定したfileが対象です（以下は既定の `memory.sqlite` の例）。
+
+- 稼働中: `sqlite3 memory.sqlite ".backup backup.sqlite"` のようにSQLiteのbackup APIを使う。
+- 停止後: 本体（`memory.sqlite`）だけのコピーで足りるのは、botが正常に終了して接続を閉じ、`-wal` の内容が本体へ反映された場合に限ります。
+  強制終了（SIGKILLなど）のあとは `-wal`／`-shm` が残っているので、同じ名前の3つのfileをまとめてコピーするか、backup APIを使ってください。
+
+WAL modeのため、稼働中に本体だけをコピーすると `-wal` にある最新の変更が欠けます。
 
 ## 開発command
 
