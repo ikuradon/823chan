@@ -1,2 +1,155 @@
 # やぶみちゃん
-やぶみちゃんのなかみ
+
+Nostr relay上で応答、天気、リマインダ、通貨換算、relay統計などを提供するBotです。
+
+## 必要環境
+
+- Node.js 24以降
+- pnpm 9.14.4
+- strfry executableと参照対象のrelay database
+
+機能に応じて次のserviceも必要です。
+
+- Redis: passport、push通知設定
+- Meilisearch: note検索
+- Chevereto互換image host: ひまわり・雨雲画像
+- Sentry: error収集
+
+## Setup
+
+```sh
+corepack enable
+pnpm install --frozen-lockfile
+cp sample.env .env
+```
+
+`.env` の `PRIVATE_KEY_HEX` には64桁のhex秘密鍵を設定してください。source codeへ秘密鍵やAPI keyを記載しないでください。
+
+主なenvironment variable:
+
+| Key                | 用途                   | 必須条件                     |
+| ------------------ | ---------------------- | ---------------------------- |
+| `PRIVATE_KEY_HEX`  | BotのNostr秘密鍵       | 常に必須                     |
+| `RELAY_URL`        | 接続先relay            | 未指定時は `wss://yabu.me`   |
+| `ADMIN_HEX`        | rebootを許可する公開鍵 | rebootを使う場合             |
+| `STATE_DB_FILE`    | state保存先（SQLite）  | 未指定時は `./memory.sqlite` |
+| `MEMORY_FILE`      | 旧JSON state（取込元） | 未指定時は `./memory.json`   |
+| `STRFRY_EXEC_PATH` | strfry executable      | relay統計を使う場合          |
+| `REDIS_URL`        | Redis接続先            | passport／push設定を使う場合 |
+| `MEILISEARCH_*`    | host、API key、index   | note検索を使う場合           |
+| `CHEVERETO_*`      | image host             | 衛星・雨雲画像を使う場合     |
+| `HEALTHCHECK_URL`  | 定期healthcheck先      | 任意                         |
+| `SENTRY_URL`       | Sentry DSN             | 任意                         |
+| `TZ`               | timezoneとcron基準     | 未指定時は `Asia/Tokyo`      |
+
+全項目は [sample.env](./sample.env) を参照してください。
+
+`MEILISEARCH_API_KEY` は以前はcodeに固定されていた検索用のkeyで、今は `.env` で渡します。未設定だと起動時に `[config] MEILISEARCH_API_KEY が未設定です` と出て、note検索は認証なしで問い合わせます（認証が必要なMeilisearchでは検索が失敗します）。
+`STATE_DB_FILE` と `MEMORY_FILE` は空（空白のみを含む）にすると既定値を使います。値は前後の空白も含めて書いたとおりのpathとして扱います。`STATE_DB_FILE` に `:memory:` や `file:` URIは指定できません（再起動でstateが消えるため）。
+
+### stateの保存とJSONからの移行
+
+stateは `STATE_DB_FILE` のSQLite（Node標準の `node:sqlite`）に保存します。
+起動時にSQLiteが未初期化で `MEMORY_FILE` が存在すれば、その内容を一度だけ取り込みます。
+元のJSONファイルは変更・削除しません。取込元と日時はSQLiteの `meta` tableに記録されます。
+取り込み後にJSONを更新しても再取り込みはされません。やり直す場合はbotを停止し、
+`STATE_DB_FILE` に指定したfile（既定は `memory.sqlite`）と、同じ名前に `-wal`／`-shm` の付いたfileを削除してから起動してください。
+旧JSONが読めない（権限がない、directoryであるなど）ときは、空のstateで移行済みにせず起動を止めます。
+
+バックアップも `STATE_DB_FILE` に指定したfileが対象です（以下は既定の `memory.sqlite` の例）。
+
+- 稼働中: `sqlite3 memory.sqlite ".backup backup.sqlite"` のようにSQLiteのbackup APIを使う。
+- 停止後: 本体（`memory.sqlite`）だけのコピーで足りるのは、botが正常に終了して接続を閉じ、`-wal` の内容が本体へ反映された場合に限ります。
+  強制終了（SIGKILLなど）のあとは `-wal`／`-shm` が残っているので、同じ名前の3つのfileをまとめてコピーするか、backup APIを使ってください。
+
+WAL modeのため、稼働中に本体だけをコピーすると `-wal` にある最新の変更が欠けます。
+
+## 開発command
+
+```sh
+pnpm run dev
+pnpm run format
+pnpm run format:check
+pnpm run lint
+pnpm run typecheck
+pnpm run test
+pnpm run test:integration
+pnpm run build
+pnpm run check
+pnpm run start
+```
+
+- `dev`: TypeScript entrypointを直接起動
+- `check`: format、lint、typecheck、test、buildを順番に検証
+- `test:integration`: 実serviceへのread-only smoke test。通常の `check` には含まれない
+- `start`: build済みの `dist/app.js` をNode.jsで起動
+
+通常の変更では `pnpm run check` が成功することを完了条件にします。実relay、Redis、Meilisearch、strfry、外部HTTP APIを使う検証はunit testと分離してください。
+
+relayの切断・再接続testは、test process内で`127.0.0.1`のephemeral portに一時relayを起動して実行します。外部relay URLや本番秘密鍵は使用しません。
+
+integration対象は `INTEGRATION_TARGETS` のcomma区切りで選択できます。
+
+```sh
+INTEGRATION_TARGETS=http,relay pnpm run test:integration
+```
+
+利用可能な値は `http`、`process`、`relay`、`meilisearch`、`redis`、`healthcheck` です。image uploadとrelay publishはdataを書き込むため、このsmoke testでは行いません。
+
+## 電卓
+
+`calc <式>` は外部processを使わず、application内で式をparseして計算します。小数演算は40桁の精度で行います。
+
+- 演算子: `+`、`-`、`*`、`/`、`%`、`^`、`**`、`!`
+- 定数: `pi`／`π`、`e`、`tau`、`phi`
+- 基本関数: `abs`、`sqrt`、`cbrt`、`pow`、`factorial`
+- 三角関数: `sin`、`cos`、`tan`、`asin`、`acos`、`atan`、`atan2`
+- 双曲線関数: `sinh`、`cosh`、`tanh`、`asinh`、`acosh`、`atanh`
+- 指数・対数: `exp`、`ln`、`log`、`log10`、`log2`
+- 丸め: `floor`、`ceil`、`trunc`、`round`
+- 集約など: `min`、`max`、`sum`、`avg`、`hypot`、`clamp`、`sign`
+- 変換: `rad`、`deg`、`percent`、`mod`
+
+三角関数の角度はradianです。`rad(180)` と `deg(pi)` でdegreeとの変換ができます。`bc -l` で使われていた `s`、`c`、`a`、`l`、`e` も、それぞれ `sin`、`cos`、`atan`、`ln`、`exp` のaliasとして利用できます。
+
+## Architecture
+
+現在の責務境界は [docs/current-architecture.md](./docs/current-architecture.md) に記載しています。
+
+```text
+app -> runtime / features / adapters
+runtime -> core / ports / features
+features -> core / ports / data
+adapters -> ports / core types
+```
+
+- `core`: state、command dispatch、clockなど外部I/Oに依存しない処理
+- `features`: command parse、use case、message formatting
+- `ports`: featureとruntimeが必要とするinterface
+- `adapters`: relay、file、HTTP、Redis、Meilisearch、strfry、内部式calculator
+- `runtime`: subscription、cron、shutdown、Bot lifecycle
+- `app.ts`: configとadapterを組み立てるcomposition root
+
+## Commandを追加する
+
+1. 対象の `src/features/<feature>/commands.ts` に `defineCommand` を使ったcommandを追加する
+2. 必要な外部I/Oは `ports` に目的を表すinterfaceを定義し、`adapters` で実装する
+3. `src/features/registry.ts` で実行順を明示する
+4. `help` に表示するcommandには `help` metadataを設定する
+5. parser、handler、重複match、利用者向けmessageのtestを追加する
+6. `pnpm run check` を実行する
+
+commandの実行順と `runWhenAlreadyHandled` は外部挙動です。既存commandとの重複matchを確認せず順序を変更しないでください。
+
+## State
+
+stateは `STATE_DB_FILE` のSQLiteに保存されます（`meta`／`system_state`／`reminders`／`users` table、`PRAGMA user_version` でschemaを管理）。`MEMORY_FILE` の `memory.json` は初回起動時の取込元にすぎず、取り込み後は更新されないため最新のstateではありません。旧JSONは `[key, value][]` 形式で、schema versionがないdataはversion 0として読み込み、現行version 1へnormalizeされます。application内では次の型として扱います。
+
+```ts
+interface BotState {
+  system: SystemState
+  users: Map<string, UserState>
+}
+```
+
+保存は1つのtransactionで全tableを書き換えるため、途中で失敗しても前回の状態が残ります。接続は終了処理の最後に閉じます。stateの形や取り込み処理を変更する場合は、`src/adapters/fixtures/legacy-memory.json`（実dataの形を保った匿名fixture）を使ったload/save compatibility testを先に追加してください。

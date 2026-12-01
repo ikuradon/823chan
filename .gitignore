@@ -1,5 +1,7 @@
 node_modules
+.pnpm-store
 
 dist
 memory.json
+memory.sqlite*
 .env

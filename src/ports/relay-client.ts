@@ -1,0 +1,50 @@
+import type { Event } from 'nostr-tools/core'
+import type { Filter } from 'nostr-tools/filter'
+
+export interface RelaySubscriptionHandlers {
+  onEvent(event: Event): Promise<void>
+  onEndOfStoredEvents?(): Promise<void>
+}
+
+export type RelayConnectionState = 'idle' | 'connecting' | 'connected' | 'backoff' | 'closed'
+
+export interface RelayStatus {
+  state: RelayConnectionState
+  reconnectAttempts: number
+  connectedAt: number | null
+  disconnectedAt: number | null
+  lastEventAt: number | null
+  publishQueueSize: number
+}
+
+export interface RelaySubscription {
+  close(): void
+}
+
+export type RelayPublishErrorCode =
+  | 'client-closed'
+  | 'queue-full'
+  | 'queue-expired'
+  | 'relay-rejected'
+
+export class RelayPublishError extends Error {
+  readonly retryable: boolean
+
+  constructor(
+    readonly code: RelayPublishErrorCode,
+    message: string,
+    options?: ErrorOptions
+  ) {
+    super(message, options)
+    this.name = 'RelayPublishError'
+    this.retryable = code === 'queue-full' || code === 'queue-expired'
+  }
+}
+
+export interface RelayClient {
+  connect(): Promise<void>
+  getStatus(): RelayStatus
+  publish(event: Event): Promise<string>
+  subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): RelaySubscription
+  close(): void
+}

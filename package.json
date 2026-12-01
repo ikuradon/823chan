@@ -9,10 +9,15 @@
   "main": "src/app.ts",
   "scripts": {
     "dev": "tsx src/app.ts",
-    "build": "tsc -p tsconfig.json && tsc-alias -p tsconfig.json",
-    "start": "dist/app.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint --ext .ts src"
+    "build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
+    "start": "node dist/app.js",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "TZ=Asia/Tokyo node --import tsx --test \"src/**/*.test.ts\"",
+    "test:integration": "node --import tsx scripts/integration-smoke.ts",
+    "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run build"
   },
   "dependencies": {
     "@noble/hashes": "^2.0.1",
@@ -20,6 +25,7 @@
     "axios": "^1.13.2",
     "chrono-node": "^2.9.0",
     "date-fns": "^4.1.0",
+    "decimal.js": "^10.6.0",
     "dotenv": "^17.2.3",
     "ioredis": "^5.8.2",
     "meilisearch": "^0.54.0",
