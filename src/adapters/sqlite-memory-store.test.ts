@@ -121,6 +121,44 @@ describe('SqliteMemoryStore', () => {
     assertLegacyFixtureState(openStore(databaseFile).load())
   })
 
+  it('末尾に空白のあるJSONのpathを原文のまま読む', () => {
+    const directory = temporaryDirectory()
+    const jsonFile = join(directory, 'memory.json ')
+    writeFileSync(jsonFile, JSON.stringify([['pubkey', { counter: 5 }]]))
+    writeFileSync(join(directory, 'memory.json'), JSON.stringify([]))
+
+    const store = openStore(join(directory, 'memory.sqlite '), jsonFile)
+    assert.deepEqual(store.load().users.get('pubkey'), { ...createDefaultUserState(), counter: 5 })
+    assert.equal(readMeta(join(directory, 'memory.sqlite '), 'imported_from'), jsonFile)
+  })
+
+  it('初回取り込みの完了記録で失敗しても、再起動で最初から取り込み直す', () => {
+    const directory = temporaryDirectory()
+    const databaseFile = join(directory, 'memory.sqlite')
+    const jsonFile = join(directory, 'memory.json')
+    copyFileSync(legacyFixture, jsonFile)
+
+    const database = new DatabaseSync(databaseFile)
+    database.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TRIGGER inject_failure BEFORE INSERT ON meta WHEN NEW.key = 'initialized_at'
+      BEGIN SELECT RAISE(ABORT, 'injected marker failure'); END`)
+    database.close()
+
+    assert.throws(() => openStore(databaseFile, jsonFile).load(), /injected marker failure/)
+    stores.splice(0).forEach((store) => store.close())
+    assert.equal(readMeta(databaseFile, 'initialized_at'), undefined)
+    assert.equal(countRows(databaseFile, 'users'), 0)
+    assert.equal(countRows(databaseFile, 'reminders'), 0)
+
+    const repair = new DatabaseSync(databaseFile)
+    repair.exec('DROP TRIGGER inject_failure')
+    repair.close()
+
+    const recovered = openStore(databaseFile, jsonFile).load()
+    assertLegacyFixtureState(recovered)
+    assert.equal(readMeta(databaseFile, 'imported_from'), jsonFile)
+  })
+
   it('保存の途中で失敗したら、再オープン後も前の状態が残る', () => {
     const databaseFile = join(temporaryDirectory(), 'memory.sqlite')
     const store = openStore(databaseFile)
@@ -239,6 +277,18 @@ function readMeta(databaseFile: string, key: string): string | undefined {
       | { value: string }
       | undefined
     return row?.value
+  } finally {
+    database.close()
+  }
+}
+
+function countRows(databaseFile: string, table: 'users' | 'reminders'): number {
+  const database = new DatabaseSync(databaseFile)
+  try {
+    const row = database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as {
+      count: number
+    }
+    return row.count
   } finally {
     database.close()
   }

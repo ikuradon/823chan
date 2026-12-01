@@ -48,6 +48,14 @@ describe('loadConfig', () => {
     assert.equal(config.stateDbFile, './memory.sqlite')
     assert.equal(config.memoryFile, './memory.json')
 
+    const withSpaces = loadConfig({
+      PRIVATE_KEY_HEX: privateKeyHex,
+      STATE_DB_FILE: './state.sqlite ',
+      MEMORY_FILE: ' ./memory.json ',
+    })
+    assert.equal(withSpaces.stateDbFile, './state.sqlite ')
+    assert.equal(withSpaces.memoryFile, ' ./memory.json ')
+
     for (const value of [':memory:', 'file::memory:', 'file:memory.sqlite?mode=memory']) {
       assert.throws(
         () => loadConfig({ PRIVATE_KEY_HEX: privateKeyHex, STATE_DB_FILE: value }),

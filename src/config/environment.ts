@@ -54,8 +54,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     relayUrl: parseUrl(env.RELAY_URL ?? 'wss://yabu.me', 'RELAY_URL', ['ws:', 'wss:']),
     privateKeyHex,
     adminHex: env.ADMIN_HEX ?? '',
-    memoryFile: optionalString(env.MEMORY_FILE) ?? './memory.json',
-    stateDbFile: parseStateDbFile(optionalString(env.STATE_DB_FILE) ?? './memory.sqlite'),
+    memoryFile: pathOrDefault(env.MEMORY_FILE, './memory.json'),
+    stateDbFile: parseStateDbFile(pathOrDefault(env.STATE_DB_FILE, './memory.sqlite')),
     strfryExecutable: env.STRFRY_EXEC_PATH ?? '/app/strfry',
     imageHost: {
       baseUrl: parseOptionalUrl(env.CHEVERETO_BASE_URL, 'CHEVERETO_BASE_URL'),
@@ -83,6 +83,11 @@ export function configWarnings(config: AppConfig): string[] {
     )
   }
   return warnings
+}
+
+/** 空（空白のみを含む）なら既定値。指定されたpathは前後の空白も含めて原文のまま使う。 */
+function pathOrDefault(value: string | undefined, fallback: string): string {
+  return value === undefined || value.trim().length === 0 ? fallback : value
 }
 
 function parseStateDbFile(value: string): string {
