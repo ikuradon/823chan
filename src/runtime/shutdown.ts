@@ -14,7 +14,15 @@ export interface ShutdownDependencies {
   jobs: RegisteredJobs
   keyValueStore?: KeyValueStore
   logger: Logger
+  /** 購読handlerとcron jobを待つ共通の上限。既定は SHUTDOWN_DRAIN_TIMEOUT_MS。 */
+  drainTimeoutMs?: number
 }
+
+/**
+ * 購読handlerとcron jobの終了を待つ共通の上限。
+ * Dockerの既定の猶予(10秒)のうちに、最終保存とcloseの時間を残す。
+ */
+export const SHUTDOWN_DRAIN_TIMEOUT_MS = 5_000
 
 export interface ShutdownController {
   shutdown(reason: string): Promise<void>
@@ -39,22 +47,21 @@ export function createShutdownController(dependencies: ShutdownDependencies): Sh
       shutdownPromise ??= (async () => {
         dependencies.logger.info(`Botを終了します: ${reason}`)
         const failures: Error[] = []
-        // 先に購読の受付を止め、実行中のhandlerがstateを書き終えてから保存する
-        const subscriptionResult = await runCleanupStep(
-          'subscriptions.stop',
-          () => dependencies.subscriptions.stop(),
-          failures
-        )
+        // 購読の受付とcronの起動を同時に止め、実行中のものを共通の期限まで待ってから保存する
+        const drainTimeoutMs = dependencies.drainTimeoutMs ?? SHUTDOWN_DRAIN_TIMEOUT_MS
+        const [subscriptionResult, drainResult] = await Promise.all([
+          runCleanupStep(
+            'subscriptions.stop',
+            () => dependencies.subscriptions.stop(drainTimeoutMs),
+            failures
+          ),
+          runCleanupStep('jobs.stop', () => dependencies.jobs.stop(drainTimeoutMs), failures),
+        ])
         if (subscriptionResult !== undefined && subscriptionResult.timedOutHandlers > 0) {
           dependencies.logger.error('実行中のevent handlerの終了待機がtimeoutしました', {
             handlers: subscriptionResult.timedOutHandlers,
           })
         }
-        const drainResult = await runCleanupStep(
-          'jobs.stop',
-          () => dependencies.jobs.stop(),
-          failures
-        )
         if (drainResult !== undefined && drainResult.timedOutJobNames.length > 0) {
           dependencies.logger.error('実行中のcron jobの終了待機がtimeoutしました', {
             jobNames: drainResult.timedOutJobNames,

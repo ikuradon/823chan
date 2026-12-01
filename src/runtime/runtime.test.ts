@@ -17,7 +17,7 @@ import {
   type JobDependencies,
 } from '@/runtime/jobs.js'
 import { startBot, type ProcessController } from '@/runtime/bot.js'
-import { createShutdownController } from '@/runtime/shutdown.js'
+import { createShutdownController, SHUTDOWN_DRAIN_TIMEOUT_MS } from '@/runtime/shutdown.js'
 import { registerSubscriptions } from '@/runtime/subscriptions.js'
 import type {
   RelayClient,
@@ -691,6 +691,61 @@ describe('shutdown', () => {
       'store.close',
       'memoryStore.close',
     ])
+  })
+
+  it('購読とcronの停止を同時に始め、共通の期限で待ってから保存する', async () => {
+    const calls: string[] = []
+    const timeouts: Array<number | undefined> = []
+    let releaseHandlers: () => void = () => undefined
+    const handlersDrained = new Promise<void>((resolve) => {
+      releaseHandlers = resolve
+    })
+    const controller = createShutdownController({
+      state: { system: createDefaultSystemState(), users: new Map() },
+      memoryStore: {
+        load: () => {
+          throw new Error('not used')
+        },
+        save: () => {
+          calls.push('save')
+        },
+      },
+      relay: {
+        connect: async () => undefined,
+        getStatus: () => relayStatus(),
+        publish: async () => 'ok',
+        subscribe: () => ({ close: () => undefined }),
+        close: () => undefined,
+      },
+      subscriptions: {
+        stop: async (timeoutMs) => {
+          calls.push('subscriptions.stop')
+          timeouts.push(timeoutMs)
+          await handlersDrained
+          calls.push('subscriptions.drained')
+          return { timedOutHandlers: 0 }
+        },
+      },
+      jobs: {
+        stop: async (timeoutMs) => {
+          calls.push('jobs.stop')
+          timeouts.push(timeoutMs)
+          return { timedOutJobNames: [] }
+        },
+      },
+      logger: { info: () => undefined, error: () => undefined },
+      drainTimeoutMs: 1_234,
+    })
+
+    const shutdown = controller.shutdown('test')
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(calls, ['subscriptions.stop', 'jobs.stop'])
+
+    releaseHandlers()
+    await shutdown
+    assert.deepEqual(calls, ['subscriptions.stop', 'jobs.stop', 'subscriptions.drained', 'save'])
+    assert.deepEqual(timeouts, [1_234, 1_234])
+    assert.ok(SHUTDOWN_DRAIN_TIMEOUT_MS <= 5_000)
   })
 
   it('job drainがtimeoutしても名前を記録してcleanupを継続する', async () => {
