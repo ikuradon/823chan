@@ -22,7 +22,7 @@
   "dependencies": {
     "@noble/hashes": "^2.0.1",
     "@sentry/node": "^10.32.1",
-    "axios": "^1.13.2",
+    "axios": "^1.21.1",
     "chrono-node": "^2.9.0",
     "date-fns": "^4.1.0",
     "decimal.js": "^10.6.0",
