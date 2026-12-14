@@ -161,6 +161,13 @@ describe('HTTP adapters', () => {
       'https://s'
     )
     assert.deepEqual(await badHit.search('x'), { status: 'unavailable' })
+    const badKind = new ArgusNoteSearch(
+      fakeHttp({
+        post: async () => ({ data: { hits: [{ event: { id: 'ab'.repeat(32), kind: 1.5 } }] } }),
+      }),
+      'https://s'
+    )
+    assert.deepEqual(await badKind.search('x'), { status: 'unavailable' })
   })
 
   it('Argusの拒否・障害を理由に分け、429の後はRetry-Afterの間送らない', async () => {
@@ -225,7 +232,11 @@ describe('HTTP adapters', () => {
       'https://s',
       { now: () => now }
     )
-    await Promise.all([search.search('a'), search.search('b')])
+    const results = await Promise.all([search.search('a'), search.search('b')])
+    assert.deepEqual(results, [
+      { status: 'rate_limited', retryAfterSeconds: 60 },
+      { status: 'rate_limited', retryAfterSeconds: 60 },
+    ])
     now = 10_000
     assert.deepEqual(await search.search('c'), { status: 'rate_limited', retryAfterSeconds: 50 })
     assert.equal(calls, 2)

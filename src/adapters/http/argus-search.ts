@@ -115,8 +115,12 @@ export class ArgusNoteSearch implements NoteSearch {
       )
       // 並行した429のうち短い方で、先に決めた待ち時間を縮めない
       this.blockedUntil = Math.max(this.blockedUntil, this.now() + seconds * 1000)
-      this.logger?.error('検索APIのrate limitに達しました', { status, retryAfterSeconds: seconds })
-      return { status: 'rate_limited', retryAfterSeconds: seconds }
+      const waitSeconds = Math.ceil((this.blockedUntil - this.now()) / 1000)
+      this.logger?.error('検索APIのrate limitに達しました', {
+        status,
+        retryAfterSeconds: waitSeconds,
+      })
+      return { status: 'rate_limited', retryAfterSeconds: waitSeconds }
     }
     if (status === 422 && code === 'query_too_expensive') {
       return { status: 'too_expensive' }
@@ -151,7 +155,7 @@ function parseNoteIds(data: unknown): string[] | null {
       return null
     }
     const { id, kind } = hit.event
-    if (typeof id !== 'string' || !NOTE_ID.test(id) || typeof kind !== 'number') {
+    if (typeof id !== 'string' || !NOTE_ID.test(id) || !Number.isInteger(kind)) {
       return null
     }
     if (kind === 1) {
