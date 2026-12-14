@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Event } from 'nostr-tools/core'
 
-import { MeilisearchNoteSearch } from '@/adapters/meilisearch.js'
 import { NostrPublisher } from '@/adapters/nostr-publisher.js'
 import { RedisKeyValueStore, type RedisClient } from '@/adapters/redis.js'
 import { EventFactory } from '@/nostr/event-factory.js'
@@ -18,17 +17,6 @@ const event: Event = {
 }
 
 describe('service adapters', () => {
-  it('Meilisearchのnote idだけを返す', async () => {
-    const search = new MeilisearchNoteSearch('http://localhost', undefined, 'events', {
-      search: async (query, options) => {
-        assert.equal(query, '"keyword"')
-        assert.deepEqual(options, { filter: ['kind = 1'], limit: 5 })
-        return { hits: [{ id: 'first' }, { id: 42 }, { id: '' }] }
-      },
-    })
-    assert.deepEqual(await search.search('keyword'), ['first'])
-  })
-
   it('Redis key/valueとcloseをclientへ委譲する', async () => {
     const calls: string[] = []
     const client: RedisClient = {

@@ -6,6 +6,8 @@ import { dispatchCommands } from '@/core/dispatcher.js'
 import { createDefaultSystemState, createDefaultUserState } from '@/core/state.js'
 import { createAccessCommands } from '@/features/access/commands.js'
 import { createCommandRegistry } from '@/features/registry.js'
+import { createSearchCommands } from '@/features/search/commands.js'
+import type { NoteSearchResult } from '@/ports/external-services.js'
 
 const commands = createCommandRegistry({
   basic: {
@@ -15,7 +17,7 @@ const commands = createCommandRegistry({
   access: { adminHex: 'admin' },
   search: {
     calculator: { calculate: async () => '2' },
-    search: { search: async () => ['00'.repeat(32)] },
+    search: { search: async () => ({ status: 'found', noteIds: ['00'.repeat(32)] }) },
   },
   weather: {
     locations: {
@@ -74,6 +76,34 @@ describe('command behavior', () => {
       /^検索結果は以下の通りです！\nnostr:note/
     )
     assert.deepEqual(await execute('location 東京'), ['東京は東京都にあるみたいです！'])
+  })
+
+  it('searchの拒否・rate limit・障害を理由つきで返信する', async () => {
+    const keywords: string[] = []
+    const searchWith = (result: NoteSearchResult) =>
+      createSearchCommands({
+        calculator: { calculate: async () => '' },
+        search: {
+          search: async (keyword) => {
+            keywords.push(keyword)
+            return result
+          },
+        },
+      })
+    const reply = async (result: NoteSearchResult, content = 'search nostr') =>
+      (await execute(content, { commands: searchWith(result) }))[0] ?? ''
+
+    assert.equal(await reply({ status: 'found', noteIds: [] }), 'みつかりませんでした…')
+    assert.match(await reply({ status: 'too_expensive' }), /よく使われる言葉すぎて/)
+    assert.match(await reply({ status: 'invalid_query' }), /使えないみたいです/)
+    assert.match(await reply({ status: 'rate_limited', retryAfterSeconds: 30 }), /30秒ほど待って/)
+    assert.match(await reply({ status: 'rate_limited' }), /少し待って/)
+    assert.match(await reply({ status: 'unavailable' }), /検索サービスがうまく応答しませんでした/)
+    assert.deepEqual(
+      await execute('search   ', { commands: searchWith({ status: 'unavailable' }) }),
+      ['よくわかりませんでした…']
+    )
+    assert.ok(keywords.every((keyword) => keyword === 'nostr'))
   })
 
   it('optional service不足と権限不足を明示する', async () => {

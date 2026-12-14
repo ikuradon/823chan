@@ -1,7 +1,7 @@
 import * as nip19 from 'nostr-tools/nip19'
 
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
-import type { Calculator, NoteSearch } from '@/ports/external-services.js'
+import type { Calculator, NoteSearch, NoteSearchResult } from '@/ports/external-services.js'
 
 export interface SearchCommandDependencies {
   calculator: Calculator
@@ -40,22 +40,37 @@ export function createSearchCommands(dependencies: SearchCommandDependencies): C
       match(content) {
         return content.match(/\bsearch\s(.*)/i)?.[1] ?? null
       },
-      handle: async (context, keyword) => {
+      handle: async (context, rawKeyword) => {
+        const keyword = rawKeyword.trim()
         if (keyword.length === 0) {
           await context.reply('よくわかりませんでした…')
           return 'handled'
         }
 
-        const noteIds = await dependencies.search.search(keyword)
-        const message =
-          noteIds.length === 0
-            ? 'みつかりませんでした…'
-            : `検索結果は以下の通りです！\n${noteIds
-                .map((id) => `nostr:${nip19.noteEncode(id)}`)
-                .join('\n')}\n`
-        await context.reply(message)
+        await context.reply(searchMessage(await dependencies.search.search(keyword)))
         return 'handled'
       },
     }),
   ]
+}
+
+export function searchMessage(result: NoteSearchResult): string {
+  switch (result.status) {
+    case 'found':
+      return result.noteIds.length === 0
+        ? 'みつかりませんでした…'
+        : `検索結果は以下の通りです！\n${result.noteIds
+            .map((id) => `nostr:${nip19.noteEncode(id)}`)
+            .join('\n')}\n`
+    case 'too_expensive':
+      return 'よく使われる言葉すぎて検索できませんでした…\n言葉を足して絞り込んでみてください！'
+    case 'invalid_query':
+      return 'その検索キーワードは使えないみたいです…\n書き方を変えてみてください！'
+    case 'rate_limited':
+      return result.retryAfterSeconds === undefined
+        ? '検索が混み合っています…\n少し待ってからもう一度試してください！'
+        : `検索が混み合っています…\n${result.retryAfterSeconds}秒ほど待ってからもう一度試してください！`
+    case 'unavailable':
+      return '検索サービスがうまく応答しませんでした…\nしばらくしてからもう一度試してください！'
+  }
 }

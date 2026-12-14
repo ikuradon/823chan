@@ -53,7 +53,7 @@ importしただけではBotの起動、network接続、file writeを行わない
 - `access`: passport、push設定、reboot
 - `registry.ts`: 27 commandの実行順
 
-commandはconcrete `axios`、`Redis`、`MeiliSearch`、`fs`、`child_process`、`Relay` をimportしない。必要なI/Oはfactory引数としてportを受け取る。
+commandはconcrete `axios`、`Redis`、`fs`、`child_process`、`Relay` をimportしない。必要なI/Oはfactory引数としてportを受け取る。
 
 ### `src/ports`
 
@@ -76,8 +76,8 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 - `file-memory-store.ts`: legacy形式の読込、normalize、atomic save
 - `strfry.ts`: timeout付き非同期process実行
 - `expression-calculator.ts`: tokenize、式parse、任意精度decimal計算
-- `redis.ts`、`meilisearch.ts`: optional service
-- `http/*`: external API responseのvalidationとDTO変換
+- `redis.ts`: optional service
+- `http/*`: external API responseのvalidationとDTO変換。`http/argus-search.ts` はsearch.yabu.me（Argus）のnote検索で、rate limitと拒否理由を `NoteSearchResult` に変換する
 
 外部responseはadapter境界で `unknown` として受け、必要なfieldを検証する。
 
@@ -144,6 +144,6 @@ dispatcherは次の順で処理する。
 - runtime: fake relay、publisher、memory storeでfilter、job、healthcheck、shutdownを検証
 - relay adapter: fake transportで初回接続失敗、再接続、overlap再購読、dedupe、publish queue、TTL、shutdownを検証
 - relay WebSocket integration: test process内で`127.0.0.1`のephemeral portに一時NIP-01 relayを起動し、再購読、ACK前切断、backoff中shutdownを検証する。外部relay URLと本番秘密鍵は使用しない
-- integration: 実relay、Redis、Meilisearch、strfry、外部HTTP APIはopt-inで実施
+- integration: 実relay、Redis、検索service、strfry、外部HTTP APIはopt-inで実施
 
 通常の品質ゲートは `pnpm run check` とする。
