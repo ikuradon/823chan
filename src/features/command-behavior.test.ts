@@ -98,7 +98,7 @@ describe('command behavior', () => {
     assert.match(await reply({ status: 'invalid_query' }), /使えないみたいです/)
     assert.match(await reply({ status: 'rate_limited', retryAfterSeconds: 30 }), /30秒ほど待って/)
     assert.match(await reply({ status: 'rate_limited' }), /少し待って/)
-    assert.match(await reply({ status: 'unavailable' }), /検索サービスにつながりませんでした/)
+    assert.match(await reply({ status: 'unavailable' }), /検索サービスがうまく応答しませんでした/)
     assert.deepEqual(
       await execute('search   ', { commands: searchWith({ status: 'unavailable' }) }),
       ['よくわかりませんでした…']

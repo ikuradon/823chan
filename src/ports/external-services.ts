@@ -87,7 +87,7 @@ export interface WeatherProvider {
  * - `too_expensive`: よく使われる語だけなど、費用が大きすぎて断られた
  * - `invalid_query`: 検索式の構文や指定が受け付けられなかった
  * - `rate_limited`: 要求が多すぎる。`retryAfterSeconds` は分かる場合だけ
- * - `unavailable`: 接続できない、timeout、混雑、不正なresponse
+ * - `unavailable`: 接続できない、timeout、混雑、不正なresponse、結果が大きすぎて返せない
  */
 export type NoteSearchResult =
   | { status: 'found'; noteIds: readonly string[] }

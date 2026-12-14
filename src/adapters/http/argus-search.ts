@@ -8,6 +8,8 @@ export interface ArgusNoteSearchOptions {
   limit?: number
   /** 1分間にbotから送る検索の上限。超えた分は送らずに `rate_limited` とする。 */
   maxRequestsPerMinute?: number
+  /** 同時に待つ検索の上限。超えた分は送らずに `rate_limited` とする。 */
+  maxConcurrentRequests?: number
   /** 429に `Retry-After` が無いときに待つ秒数。 */
   defaultRetryAfterSeconds?: number
   /** `Retry-After` を信じて待つ最長の秒数。 */
@@ -27,12 +29,14 @@ export class ArgusNoteSearch implements NoteSearch {
   private readonly endpoint: string
   private readonly limit: number
   private readonly maxRequestsPerMinute: number
+  private readonly maxConcurrentRequests: number
   private readonly defaultRetryAfterSeconds: number
   private readonly maxRetryAfterSeconds: number
   private readonly now: () => number
   private readonly logger: Logger | undefined
   private readonly recentRequests: number[] = []
   private blockedUntil = 0
+  private inFlight = 0
 
   constructor(
     private readonly http: AxiosInstance,
@@ -41,7 +45,8 @@ export class ArgusNoteSearch implements NoteSearch {
   ) {
     this.endpoint = `${baseUrl.replace(/\/+$/, '')}/api/search`
     this.limit = options.limit ?? 5
-    this.maxRequestsPerMinute = options.maxRequestsPerMinute ?? 20
+    this.maxRequestsPerMinute = options.maxRequestsPerMinute ?? 10
+    this.maxConcurrentRequests = options.maxConcurrentRequests ?? 2
     this.defaultRetryAfterSeconds = options.defaultRetryAfterSeconds ?? 30
     this.maxRetryAfterSeconds = options.maxRetryAfterSeconds ?? 300
     this.now = options.now ?? Date.now
@@ -59,6 +64,9 @@ export class ArgusNoteSearch implements NoteSearch {
     while (this.recentRequests.length > 0 && (this.recentRequests[0] ?? 0) <= now - 60_000) {
       this.recentRequests.shift()
     }
+    if (this.inFlight >= this.maxConcurrentRequests) {
+      return { status: 'rate_limited' }
+    }
     if (this.recentRequests.length >= this.maxRequestsPerMinute) {
       const oldest = this.recentRequests[0] ?? now
       return {
@@ -68,6 +76,7 @@ export class ArgusNoteSearch implements NoteSearch {
     }
     this.recentRequests.push(now)
 
+    this.inFlight += 1
     let data: unknown
     try {
       const response = await this.http.post<unknown>(
@@ -78,6 +87,8 @@ export class ArgusNoteSearch implements NoteSearch {
       data = response.data
     } catch (error) {
       return this.failure(error)
+    } finally {
+      this.inFlight -= 1
     }
 
     const noteIds = parseNoteIds(data)
@@ -102,14 +113,16 @@ export class ArgusNoteSearch implements NoteSearch {
           this.defaultRetryAfterSeconds,
         this.maxRetryAfterSeconds
       )
-      this.blockedUntil = this.now() + seconds * 1000
+      // 並行した429のうち短い方で、先に決めた待ち時間を縮めない
+      this.blockedUntil = Math.max(this.blockedUntil, this.now() + seconds * 1000)
       this.logger?.error('検索APIのrate limitに達しました', { status, retryAfterSeconds: seconds })
       return { status: 'rate_limited', retryAfterSeconds: seconds }
     }
     if (status === 422 && code === 'query_too_expensive') {
       return { status: 'too_expensive' }
     }
-    if (status === 400 || status === 413 || status === 422) {
+    // result_too_large は検索式ではなく、返すeventが大きすぎて返せなかった場合
+    if ((status === 400 || status === 413 || status === 422) && code !== 'result_too_large') {
       return { status: 'invalid_query' }
     }
 
@@ -120,7 +133,9 @@ export class ArgusNoteSearch implements NoteSearch {
 
 /**
  * 利用者の語をそのまま検索式として括弧で包み、kind 1に絞る。
- * 括弧で包むので、語の中の `OR` が `kind:1` の条件を外すことはない。
+ * 空白で区切った語はAND、`OR` や `-語` はArgusの検索文法どおりに働く。
+ * 引用したphraseだけの検索はArgusで `query_too_expensive` になりやすいので、語を引用しない。
+ * 括弧を閉じる語で `kind:1` の条件を外せても、kind 1以外のeventは結果から除く。
  */
 export function buildQuery(keyword: string): string {
   return `kind:1 (${keyword})`
@@ -135,8 +150,11 @@ function parseNoteIds(data: unknown): string[] | null {
     if (!isRecord(hit) || !isRecord(hit.event)) {
       return null
     }
-    const id = hit.event.id
-    if (typeof id === 'string' && NOTE_ID.test(id)) {
+    const { id, kind } = hit.event
+    if (typeof id !== 'string' || !NOTE_ID.test(id) || typeof kind !== 'number') {
+      return null
+    }
+    if (kind === 1) {
       ids.push(id)
     }
   }

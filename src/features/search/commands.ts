@@ -71,6 +71,6 @@ export function searchMessage(result: NoteSearchResult): string {
         ? '検索が混み合っています…\n少し待ってからもう一度試してください！'
         : `検索が混み合っています…\n${result.retryAfterSeconds}秒ほど待ってからもう一度試してください！`
     case 'unavailable':
-      return '検索サービスにつながりませんでした…\nしばらくしてからもう一度試してください！'
+      return '検索サービスがうまく応答しませんでした…\nしばらくしてからもう一度試してください！'
   }
 }

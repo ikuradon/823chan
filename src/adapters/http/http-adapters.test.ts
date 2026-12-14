@@ -136,7 +136,10 @@ describe('HTTP adapters', () => {
         post: async (url, data) => {
           requests.push({ url, data })
           return {
-            data: { hits: [{ event: { id } }, { event: { id: 'short' } }], next_cursor: null },
+            data: {
+              hits: [{ event: { id, kind: 1 } }, { event: { id: 'cd'.repeat(32), kind: 42 } }],
+              next_cursor: null,
+            },
           }
         },
       }),
@@ -153,6 +156,11 @@ describe('HTTP adapters', () => {
 
     const invalid = new ArgusNoteSearch(fakeHttp({ post: async () => ({ data: {} }) }), 'https://s')
     assert.deepEqual(await invalid.search('x'), { status: 'unavailable' })
+    const badHit = new ArgusNoteSearch(
+      fakeHttp({ post: async () => ({ data: { hits: [{ event: { id: 'short', kind: 1 } }] } }) }),
+      'https://s'
+    )
+    assert.deepEqual(await badHit.search('x'), { status: 'unavailable' })
   })
 
   it('Argusの拒否・障害を理由に分け、429の後はRetry-Afterの間送らない', async () => {
@@ -173,6 +181,9 @@ describe('HTTP adapters', () => {
       status: 'invalid_query',
     })
     assert.deepEqual(await outcome(httpError(400, { code: 'syntax' })), { status: 'invalid_query' })
+    assert.deepEqual(await outcome(httpError(422, { code: 'result_too_large' })), {
+      status: 'unavailable',
+    })
     assert.deepEqual(await outcome(httpError(503, { code: 'busy' })), { status: 'unavailable' })
     assert.deepEqual(await outcome(new AxiosError('timeout', 'ECONNABORTED')), {
       status: 'unavailable',
@@ -197,6 +208,51 @@ describe('HTTP adapters', () => {
     now = 12_000
     await limited.search('a')
     assert.equal(calls, 2)
+  })
+
+  it('並行した429で短いRetry-Afterが先の待ち時間を縮めない', async () => {
+    let now = 0
+    const retryAfter = ['60', '5']
+    let calls = 0
+    const search = new ArgusNoteSearch(
+      fakeHttp({
+        post: async () => {
+          calls += 1
+          const value = retryAfter.shift() ?? '1'
+          throw httpError(429, {}, { 'retry-after': value })
+        },
+      }),
+      'https://s',
+      { now: () => now }
+    )
+    await Promise.all([search.search('a'), search.search('b')])
+    now = 10_000
+    assert.deepEqual(await search.search('c'), { status: 'rate_limited', retryAfterSeconds: 50 })
+    assert.equal(calls, 2)
+  })
+
+  it('Argusへの同時の検索を上限までに抑える', async () => {
+    let release: () => void = () => undefined
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let calls = 0
+    const search = new ArgusNoteSearch(
+      fakeHttp({
+        post: async () => {
+          calls += 1
+          await pending
+          return { data: { hits: [] } }
+        },
+      }),
+      'https://s',
+      { maxConcurrentRequests: 1 }
+    )
+    const first = search.search('a')
+    assert.deepEqual(await search.search('b'), { status: 'rate_limited' })
+    release()
+    assert.deepEqual(await first, { status: 'found', noteIds: [] })
+    assert.equal(calls, 1)
   })
 
   it('Argusへの送信を1分あたりの上限までに抑える', async () => {

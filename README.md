@@ -44,9 +44,9 @@ cp sample.env .env
 
 全項目は [sample.env](./sample.env) を参照してください。
 
-note検索（`search` command）は `SEARCH_API_URL` の `POST /api/search` に `kind:1 (<キーワード>)` を送ります。公開serviceなのでAPI keyは要りません。
+note検索（`search` command）は `SEARCH_API_URL` の `POST /api/search` に `kind:1 (<キーワード>)` を送ります。公開serviceなのでAPI keyは要りません。空白で区切った語はANDで探し（以前のMeilisearchのようなphrase一致ではありません）、`OR` や `-語` も使えます。
 以前のMeilisearch用の `MEILISEARCH_HOST`／`MEILISEARCH_API_KEY`／`MEILISEARCH_INDEX` は使われません。`.env` に残っていると起動時に `[config] ... は使われなくなりました` と出るので、削除してください。
-検索serviceのrate limitは送信元IPごとなので、botは1分に20件までしか送らず、429を受けたら `Retry-After` の間は問い合わせません。よく使われる語だけの検索（422 `query_too_expensive`）、429、接続できない場合は、それぞれ理由を返信します。
+検索serviceのrate limitは送信元IPごとなので、botは同時に2件、1分に10件までしか送らず、429を受けたら `Retry-After` の間は問い合わせません。よく使われる語だけの検索（422 `query_too_expensive`）、429、接続できない場合は、それぞれ理由を返信します。
 `STATE_DB_FILE` と `MEMORY_FILE` は空（空白のみを含む）にすると既定値を使います。値は前後の空白も含めて書いたとおりのpathとして扱います。`STATE_DB_FILE` に `:memory:` や `file:` URIは指定できません（再起動でstateが消えるため）。
 
 ### stateの保存とJSONからの移行
