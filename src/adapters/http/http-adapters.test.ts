@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { AxiosInstance } from 'axios'
+import { AxiosError, AxiosHeaders, type AxiosInstance } from 'axios'
 
+import { ArgusNoteSearch } from '@/adapters/http/argus-search.js'
 import { MempoolBlockHeightProvider } from '@/adapters/http/block-height.js'
 import { CoinGeckoCurrencyRateProvider } from '@/adapters/http/currency-rates.js'
 import { HttpHealthcheck } from '@/adapters/http/healthcheck.js'
@@ -127,6 +128,100 @@ describe('HTTP adapters', () => {
     await assert.rejects(provider.find('東京'), /timeout/)
   })
 
+  it('Argusの検索結果からkind 1のnote idだけを返す', async () => {
+    const id = 'ab'.repeat(32)
+    const requests: unknown[] = []
+    const search = new ArgusNoteSearch(
+      fakeHttp({
+        post: async (url, data) => {
+          requests.push({ url, data })
+          return {
+            data: { hits: [{ event: { id } }, { event: { id: 'short' } }], next_cursor: null },
+          }
+        },
+      }),
+      'https://search.example/'
+    )
+
+    assert.deepEqual(await search.search('ラーメン OR カレー'), { status: 'found', noteIds: [id] })
+    assert.deepEqual(requests, [
+      {
+        url: 'https://search.example/api/search',
+        data: { q: 'kind:1 (ラーメン OR カレー)', limit: 5 },
+      },
+    ])
+
+    const invalid = new ArgusNoteSearch(fakeHttp({ post: async () => ({ data: {} }) }), 'https://s')
+    assert.deepEqual(await invalid.search('x'), { status: 'unavailable' })
+  })
+
+  it('Argusの拒否・障害を理由に分け、429の後はRetry-Afterの間送らない', async () => {
+    const outcome = async (error: unknown) =>
+      new ArgusNoteSearch(
+        fakeHttp({
+          post: async () => {
+            throw error
+          },
+        }),
+        'https://s'
+      ).search('nostr')
+
+    assert.deepEqual(await outcome(httpError(422, { code: 'query_too_expensive' })), {
+      status: 'too_expensive',
+    })
+    assert.deepEqual(await outcome(httpError(422, { code: 'live_requires_websocket' })), {
+      status: 'invalid_query',
+    })
+    assert.deepEqual(await outcome(httpError(400, { code: 'syntax' })), { status: 'invalid_query' })
+    assert.deepEqual(await outcome(httpError(503, { code: 'busy' })), { status: 'unavailable' })
+    assert.deepEqual(await outcome(new AxiosError('timeout', 'ECONNABORTED')), {
+      status: 'unavailable',
+    })
+
+    let now = 0
+    let calls = 0
+    const limited = new ArgusNoteSearch(
+      fakeHttp({
+        post: async () => {
+          calls += 1
+          throw httpError(429, { code: 'rate_limited' }, { 'retry-after': '12' })
+        },
+      }),
+      'https://s',
+      { now: () => now }
+    )
+    assert.deepEqual(await limited.search('a'), { status: 'rate_limited', retryAfterSeconds: 12 })
+    now = 5_000
+    assert.deepEqual(await limited.search('a'), { status: 'rate_limited', retryAfterSeconds: 7 })
+    assert.equal(calls, 1)
+    now = 12_000
+    await limited.search('a')
+    assert.equal(calls, 2)
+  })
+
+  it('Argusへの送信を1分あたりの上限までに抑える', async () => {
+    let now = 0
+    let calls = 0
+    const search = new ArgusNoteSearch(
+      fakeHttp({
+        post: async () => {
+          calls += 1
+          return { data: { hits: [] } }
+        },
+      }),
+      'https://s',
+      { now: () => now, maxRequestsPerMinute: 2 }
+    )
+    await search.search('a')
+    now = 10_000
+    await search.search('a')
+    assert.deepEqual(await search.search('a'), { status: 'rate_limited', retryAfterSeconds: 50 })
+    assert.equal(calls, 2)
+    now = 60_000
+    assert.deepEqual(await search.search('a'), { status: 'found', noteIds: [] })
+    assert.equal(calls, 3)
+  })
+
   it('JMA forecastをtyped reportへ変換する', async () => {
     const locations = {
       find: async () => ({
@@ -191,6 +286,21 @@ describe('HTTP adapters', () => {
     await assert.rejects(provider.getWeatherMapUrl(), /見つかりません/)
   })
 })
+
+function httpError(
+  status: number,
+  data: unknown,
+  headers: Record<string, string> = {}
+): AxiosError {
+  const config = { headers: new AxiosHeaders() }
+  return new AxiosError(`status ${status}`, 'ERR_BAD_RESPONSE', config, undefined, {
+    status,
+    statusText: '',
+    data,
+    headers,
+    config,
+  })
+}
 
 function fakeHttp(methods: {
   get?: (url: string, config?: unknown) => Promise<{ data: unknown }>

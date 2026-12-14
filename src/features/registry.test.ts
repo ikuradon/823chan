@@ -13,7 +13,7 @@ describe('command registry', () => {
     access: { adminHex: '' },
     search: {
       calculator: { calculate: async () => '0' },
-      search: { search: async () => [] },
+      search: { search: async () => ({ status: 'found', noteIds: [] }) },
     },
     weather: {
       locations: { find: async () => null },

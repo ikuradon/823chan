@@ -11,7 +11,7 @@ Nostr relay上で応答、天気、リマインダ、通貨換算、relay統計�
 機能に応じて次のserviceも必要です。
 
 - Redis: passport、push通知設定
-- Meilisearch: note検索
+- [search.yabu.me](https://search.yabu.me/)（Argus）: note検索
 - Chevereto互換image host: ひまわり・雨雲画像
 - Sentry: error収集
 
@@ -27,24 +27,26 @@ cp sample.env .env
 
 主なenvironment variable:
 
-| Key                | 用途                   | 必須条件                     |
-| ------------------ | ---------------------- | ---------------------------- |
-| `PRIVATE_KEY_HEX`  | BotのNostr秘密鍵       | 常に必須                     |
-| `RELAY_URL`        | 接続先relay            | 未指定時は `wss://yabu.me`   |
-| `ADMIN_HEX`        | rebootを許可する公開鍵 | rebootを使う場合             |
-| `STATE_DB_FILE`    | state保存先（SQLite）  | 未指定時は `./memory.sqlite` |
-| `MEMORY_FILE`      | 旧JSON state（取込元） | 未指定時は `./memory.json`   |
-| `STRFRY_EXEC_PATH` | strfry executable      | relay統計を使う場合          |
-| `REDIS_URL`        | Redis接続先            | passport／push設定を使う場合 |
-| `MEILISEARCH_*`    | host、API key、index   | note検索を使う場合           |
-| `CHEVERETO_*`      | image host             | 衛星・雨雲画像を使う場合     |
-| `HEALTHCHECK_URL`  | 定期healthcheck先      | 任意                         |
-| `SENTRY_URL`       | Sentry DSN             | 任意                         |
-| `TZ`               | timezoneとcron基準     | 未指定時は `Asia/Tokyo`      |
+| Key                | 用途                   | 必須条件                            |
+| ------------------ | ---------------------- | ----------------------------------- |
+| `PRIVATE_KEY_HEX`  | BotのNostr秘密鍵       | 常に必須                            |
+| `RELAY_URL`        | 接続先relay            | 未指定時は `wss://yabu.me`          |
+| `ADMIN_HEX`        | rebootを許可する公開鍵 | rebootを使う場合                    |
+| `STATE_DB_FILE`    | state保存先（SQLite）  | 未指定時は `./memory.sqlite`        |
+| `MEMORY_FILE`      | 旧JSON state（取込元） | 未指定時は `./memory.json`          |
+| `STRFRY_EXEC_PATH` | strfry executable      | relay統計を使う場合                 |
+| `REDIS_URL`        | Redis接続先            | passport／push設定を使う場合        |
+| `SEARCH_API_URL`   | note検索のservice      | 未指定時は `https://search.yabu.me` |
+| `CHEVERETO_*`      | image host             | 衛星・雨雲画像を使う場合            |
+| `HEALTHCHECK_URL`  | 定期healthcheck先      | 任意                                |
+| `SENTRY_URL`       | Sentry DSN             | 任意                                |
+| `TZ`               | timezoneとcron基準     | 未指定時は `Asia/Tokyo`             |
 
 全項目は [sample.env](./sample.env) を参照してください。
 
-`MEILISEARCH_API_KEY` は以前はcodeに固定されていた検索用のkeyで、今は `.env` で渡します。未設定だと起動時に `[config] MEILISEARCH_API_KEY が未設定です` と出て、note検索は認証なしで問い合わせます（認証が必要なMeilisearchでは検索が失敗します）。
+note検索（`search` command）は `SEARCH_API_URL` の `POST /api/search` に `kind:1 (<キーワード>)` を送ります。公開serviceなのでAPI keyは要りません。
+以前のMeilisearch用の `MEILISEARCH_HOST`／`MEILISEARCH_API_KEY`／`MEILISEARCH_INDEX` は使われません。`.env` に残っていると起動時に `[config] ... は使われなくなりました` と出るので、削除してください。
+検索serviceのrate limitは送信元IPごとなので、botは1分に20件までしか送らず、429を受けたら `Retry-After` の間は問い合わせません。よく使われる語だけの検索（422 `query_too_expensive`）、429、接続できない場合は、それぞれ理由を返信します。
 `STATE_DB_FILE` と `MEMORY_FILE` は空（空白のみを含む）にすると既定値を使います。値は前後の空白も含めて書いたとおりのpathとして扱います。`STATE_DB_FILE` に `:memory:` や `file:` URIは指定できません（再起動でstateが消えるため）。
 
 ### stateの保存とJSONからの移行
@@ -84,7 +86,7 @@ pnpm run start
 - `test:integration`: 実serviceへのread-only smoke test。通常の `check` には含まれない
 - `start`: build済みの `dist/app.js` をNode.jsで起動
 
-通常の変更では `pnpm run check` が成功することを完了条件にします。実relay、Redis、Meilisearch、strfry、外部HTTP APIを使う検証はunit testと分離してください。
+通常の変更では `pnpm run check` が成功することを完了条件にします。実relay、Redis、検索service、strfry、外部HTTP APIを使う検証はunit testと分離してください。
 
 relayの切断・再接続testは、test process内で`127.0.0.1`のephemeral portに一時relayを起動して実行します。外部relay URLや本番秘密鍵は使用しません。
 
@@ -94,7 +96,7 @@ integration対象は `INTEGRATION_TARGETS` のcomma区切りで選択できま�
 INTEGRATION_TARGETS=http,relay pnpm run test:integration
 ```
 
-利用可能な値は `http`、`process`、`relay`、`meilisearch`、`redis`、`healthcheck` です。image uploadとrelay publishはdataを書き込むため、このsmoke testでは行いません。
+利用可能な値は `http`、`process`、`relay`、`search`、`redis`、`healthcheck` です。image uploadとrelay publishはdataを書き込むため、このsmoke testでは行いません。
 
 ## 電卓
 
@@ -126,7 +128,7 @@ adapters -> ports / core types
 - `core`: state、command dispatch、clockなど外部I/Oに依存しない処理
 - `features`: command parse、use case、message formatting
 - `ports`: featureとruntimeが必要とするinterface
-- `adapters`: relay、file、HTTP、Redis、Meilisearch、strfry、内部式calculator
+- `adapters`: relay、file、HTTP（検索serviceを含む）、Redis、strfry、内部式calculator
 - `runtime`: subscription、cron、shutdown、Bot lifecycle
 - `app.ts`: configとadapterを組み立てるcomposition root
 

@@ -5,13 +5,13 @@ import { getPublicKey } from 'nostr-tools/pure'
 
 import { ExpressionCalculator } from '@/adapters/expression-calculator.js'
 import { MempoolBlockHeightProvider } from '@/adapters/http/block-height.js'
+import { ArgusNoteSearch } from '@/adapters/http/argus-search.js'
 import { createHttpClient } from '@/adapters/http/client.js'
 import { CoinGeckoCurrencyRateProvider } from '@/adapters/http/currency-rates.js'
 import { HttpHealthcheck } from '@/adapters/http/healthcheck.js'
 import { ImageHost } from '@/adapters/http/image-host.js'
 import { JmaWeatherProvider } from '@/adapters/http/jma-weather.js'
 import { GsiLocationProvider } from '@/adapters/http/location.js'
-import { MeilisearchNoteSearch } from '@/adapters/meilisearch.js'
 import { NostrPublisher } from '@/adapters/nostr-publisher.js'
 import { NostrRelayClient } from '@/adapters/nostr-relay.js'
 import { EmojiReactionProvider } from '@/adapters/reactions.js'
@@ -65,11 +65,7 @@ export async function main(): Promise<void> {
     },
     search: {
       calculator: new ExpressionCalculator(),
-      search: new MeilisearchNoteSearch(
-        config.meilisearch.host,
-        config.meilisearch.apiKey,
-        config.meilisearch.index
-      ),
+      search: new ArgusNoteSearch(http, config.searchApiUrl, { logger: consoleLogger }),
     },
     weather: {
       locations,

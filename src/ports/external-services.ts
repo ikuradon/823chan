@@ -82,8 +82,22 @@ export interface WeatherProvider {
   renderRadar(location: string): Promise<RadarImage | null>
 }
 
+/**
+ * note検索の結果。検索serviceが断った理由はcommandが利用者向けの文言に変える。
+ * - `too_expensive`: よく使われる語だけなど、費用が大きすぎて断られた
+ * - `invalid_query`: 検索式の構文や指定が受け付けられなかった
+ * - `rate_limited`: 要求が多すぎる。`retryAfterSeconds` は分かる場合だけ
+ * - `unavailable`: 接続できない、timeout、混雑、不正なresponse
+ */
+export type NoteSearchResult =
+  | { status: 'found'; noteIds: readonly string[] }
+  | { status: 'too_expensive' }
+  | { status: 'invalid_query' }
+  | { status: 'rate_limited'; retryAfterSeconds?: number }
+  | { status: 'unavailable' }
+
 export interface NoteSearch {
-  search(keyword: string): Promise<readonly string[]>
+  search(keyword: string): Promise<NoteSearchResult>
 }
 
 export interface KeyValueStore {

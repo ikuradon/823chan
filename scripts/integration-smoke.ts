@@ -1,16 +1,16 @@
 import { MempoolBlockHeightProvider } from '@/adapters/http/block-height.js'
+import { ArgusNoteSearch } from '@/adapters/http/argus-search.js'
 import { createHttpClient } from '@/adapters/http/client.js'
 import { CoinGeckoCurrencyRateProvider } from '@/adapters/http/currency-rates.js'
 import { HttpHealthcheck } from '@/adapters/http/healthcheck.js'
 import { GsiLocationProvider } from '@/adapters/http/location.js'
-import { MeilisearchNoteSearch } from '@/adapters/meilisearch.js'
 import { NostrRelayClient } from '@/adapters/nostr-relay.js'
 import { StrfryRelayQuery } from '@/adapters/strfry.js'
 import { loadConfig } from '@/config/environment.js'
 import { Redis } from 'ioredis'
 
 const targets = new Set(
-  (process.env.INTEGRATION_TARGETS ?? 'http,process,relay,meilisearch,redis,healthcheck')
+  (process.env.INTEGRATION_TARGETS ?? 'http,process,relay,search,redis,healthcheck')
     .split(',')
     .map((target) => target.trim())
     .filter((target) => target.length > 0)
@@ -47,13 +47,12 @@ if (targets.has('relay')) {
   console.log('Relay connection OK')
 }
 
-if (targets.has('meilisearch')) {
-  const notes = await new MeilisearchNoteSearch(
-    config.meilisearch.host,
-    config.meilisearch.apiKey,
-    config.meilisearch.index
-  ).search('integration-smoke')
-  console.log('Meilisearch OK', { resultCount: notes.length })
+if (targets.has('search')) {
+  const result = await new ArgusNoteSearch(http, config.searchApiUrl).search('integration-smoke')
+  if (result.status !== 'found') {
+    throw new Error(`note search failed: ${result.status}`)
+  }
+  console.log('Note search OK', { resultCount: result.noteIds.length })
 }
 
 if (targets.has('redis') && config.redisUrl !== undefined) {

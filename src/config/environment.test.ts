@@ -11,8 +11,7 @@ describe('loadConfig', () => {
     const config = loadConfig({ PRIVATE_KEY_HEX: privateKeyHex })
 
     assert.equal(config.relayUrl, 'wss://yabu.me')
-    assert.equal(config.meilisearch.host, 'http://meilisearch:7700')
-    assert.equal(config.meilisearch.index, 'events')
+    assert.equal(config.searchApiUrl, 'https://search.yabu.me')
     assert.equal(config.redisUrl, undefined)
     assert.equal(config.timezone, 'Asia/Tokyo')
   })
@@ -64,12 +63,22 @@ describe('loadConfig', () => {
     }
   })
 
-  it('MEILISEARCH_API_KEYが無ければ起動時の警告に出す', () => {
-    const withoutKey = loadConfig({ PRIVATE_KEY_HEX: privateKeyHex })
-    assert.match(configWarnings(withoutKey).join('\n'), /MEILISEARCH_API_KEY/)
+  it('検索serviceのURLを検証し、旧MEILISEARCH_*が残っていれば起動時の警告に出す', () => {
+    const current = loadConfig({
+      PRIVATE_KEY_HEX: privateKeyHex,
+      SEARCH_API_URL: 'http://localhost:8080/',
+      MEILISEARCH_INDEX: ' ',
+    })
+    assert.equal(current.searchApiUrl, 'http://localhost:8080')
+    assert.deepEqual(configWarnings(current), [])
 
-    const withKey = loadConfig({ PRIVATE_KEY_HEX: privateKeyHex, MEILISEARCH_API_KEY: 'key' })
-    assert.deepEqual(configWarnings(withKey), [])
+    assert.throws(
+      () => loadConfig({ PRIVATE_KEY_HEX: privateKeyHex, SEARCH_API_URL: 'wss://search.yabu.me' }),
+      /SEARCH_API_URL/
+    )
+
+    const legacy = loadConfig({ PRIVATE_KEY_HEX: privateKeyHex, MEILISEARCH_API_KEY: 'key' })
+    assert.match(configWarnings(legacy).join('\n'), /MEILISEARCH_API_KEY は使われなくなりました/)
   })
 
   it('sample.envに全config keyが記載されている', () => {
