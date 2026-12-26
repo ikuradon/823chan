@@ -1,6 +1,7 @@
 import type { AxiosInstance } from 'axios'
 
 import { TimedCache } from '@/adapters/http/timed-cache.js'
+import { WELL_KNOWN_PLACES } from '@/data/well-known-places.js'
 import type { LocationProvider, LocationResult } from '@/ports/external-services.js'
 
 interface Candidate extends LocationResult {
@@ -33,6 +34,11 @@ export class GsiLocationProvider implements LocationProvider {
   async find(query: string): Promise<LocationResult | null> {
     const name = query.trim()
     if (name.length === 0) return null
+    const known = WELL_KNOWN_PLACES.get(name)
+    if (known !== undefined) {
+      const [title, longitude, latitude] = known
+      return { title, coordinates: [longitude, latitude] }
+    }
     return this.places.get(name, DAY, async () => {
       const chosen = await this.choose(name)
       return chosen && { title: chosen.title, coordinates: chosen.coordinates }
@@ -54,13 +60,22 @@ export class GsiLocationProvider implements LocationProvider {
       if (found !== undefined) return found
     }
 
-    const first = candidates[0]
-    return (
-      // 「佐渡」の検索結果には佐渡市が入らない
-      findMunicipality(await this.search(`${name}市`), `${name}市`) ??
+    const local =
       findMunicipality(candidates, `${name}区`) ??
       findMunicipality(candidates, `${name}町`) ??
-      findMunicipality(candidates, `${name}村`) ??
+      findMunicipality(candidates, `${name}村`)
+    // 「佐渡」の検索結果には佐渡市が入らない
+    const cities = await this.search(`${name}市`).catch((error: unknown) => {
+      if (local === undefined) throw error
+      // 区町村が見つかっていればそれで答えるが、市を確かめられていないので残さない
+      this.places.delete(name)
+      return []
+    })
+
+    const first = candidates[0]
+    return (
+      findMunicipality(cities, `${name}市`) ??
+      local ??
       // 「東京駅」の先頭は「北海道札幌市東区」のように、名前を含まないことがある
       (first?.title.includes(name) === false
         ? candidates.find(({ title }) => title === name)

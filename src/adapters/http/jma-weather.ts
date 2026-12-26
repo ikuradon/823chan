@@ -1,10 +1,12 @@
-import { parse } from 'date-fns'
+import { format, isSameDay, parse } from 'date-fns'
 import type { AxiosInstance } from 'axios'
 
 import type { ImageHost } from '@/adapters/http/image-host.js'
 import { TileMap } from '@/adapters/http/tile-map.js'
 import { TimedCache } from '@/adapters/http/timed-cache.js'
 import type { Clock } from '@/core/clock.js'
+import { FORECAST_POINTS } from '@/data/forecast-points.js'
+import { HIMAWARI_CREDIT, RADAR_CREDIT } from '@/data/map-credits.js'
 import type {
   ForecastReport,
   HimawariImage,
@@ -62,10 +64,21 @@ const SPLIT_PARTS: Readonly<Record<string, readonly [class20: string, towns: str
   '42212': ['4221202', '江島|平島'],
 }
 
+const PREFECTURE = /^(?:北海道|東京都|京都府|大阪府|.{2,3}県)$/
+/** 地名を読めて、弱い雨も海や陸の色と見分けられる濃さ。 */
+const RAIN_OPACITY = 0.6
+
+interface AreaTables {
+  class20s: Record<string, unknown>
+  class15s: Record<string, unknown>
+  class10s: Record<string, unknown>
+}
+
 /** timeSeriesの1要素。areaは並び順ではなくcodeで引く。 */
 interface Series {
   times: string[]
   areas: ReadonlyMap<string, Record<string, unknown>>
+  names: ReadonlyMap<string, string>
 }
 
 export class JmaWeatherProvider implements WeatherProvider {
@@ -93,12 +106,12 @@ export class JmaWeatherProvider implements WeatherProvider {
     if (place === null) {
       return null
     }
-    const [areas, municipality, pointTable, weekAreaTable, weekPointTable] = await Promise.all([
-      this.getJson(`${JMA}/common/const/area.json`, AREA_LIFETIME),
+    const [areas, municipality, pointRows, weekAreas, weekPointRows] = await Promise.all([
+      this.getJson(`${JMA}/common/const/area.json`, AREA_LIFETIME, parseAreaTables),
       this.getMunicipality(place.coordinates),
-      this.getJson(`${JMA}/forecast/const/forecast_area.json`, AREA_LIFETIME),
-      this.getJson(`${JMA}/forecast/const/week_area05.json`, AREA_LIFETIME),
-      this.getJson(`${JMA}/forecast/const/week_area.json`, AREA_LIFETIME),
+      this.getJson(`${JMA}/forecast/const/forecast_area.json`, AREA_LIFETIME, parseTableRows),
+      this.getJson(`${JMA}/forecast/const/week_area05.json`, AREA_LIFETIME, parseWeekAreas),
+      this.getJson(`${JMA}/forecast/const/week_area.json`, AREA_LIFETIME, parseTableRows),
     ])
     if (municipality === null) {
       return null
@@ -109,45 +122,81 @@ export class JmaWeatherProvider implements WeatherProvider {
     }
 
     const file = FORECAST_FILES[area.office] ?? area.office
-    const [forecast, overview] = await Promise.all([
-      this.getJson(`${JMA}/forecast/data/forecast/${file}.json`, FORECAST_LIFETIME),
+    const [[short, weekly], overview] = await Promise.all([
+      this.getJson(
+        `${JMA}/forecast/data/forecast/${file}.json`,
+        FORECAST_LIFETIME,
+        parseForecastDocuments
+      ),
       this.getOverview(file),
     ])
-    if (!Array.isArray(forecast)) {
-      throw new Error('forecast API responseの形式が不正です')
-    }
 
-    const point = tableRows(pointTable).find((row) => row.class10 === area.class10)
-    const weekAreas = stringArray(expectRecord(weekAreaTable, 'week area table')[area.class10])
+    const today = format(this.clock.now(), 'yyyy-MM-dd')
+    const temperatures = findSeries(short, 'temps')
+    const points = stringArray(pointRows.find((row) => row.class10 === area.class10)?.amedas)
+    const point = nearestPoint(
+      points.filter((code) => temperatures?.areas.has(code)),
+      place.coordinates
+    )
+    const weekArea = weekAreas[area.class10]?.find((code) =>
+      findSeries(weekly, 'reliabilities')?.areas.has(code)
+    )
+    const weekPoint = stringOf(weekPointRows.find((row) => row.week === weekArea)?.amedas)
+    const longForecasts = buildLongForecasts(weekly, weekArea ?? '', weekPoint ?? '')
+    const shortForecasts = buildShortForecasts(short, area.class10, point ?? '')
+    // 明後日は府県天気予報にもあるが天気だけなので、気温もある週間予報があればそちらを使う
+    const shownShort = shortForecasts.filter(
+      ({ date }, index) => index < 2 || !longForecasts.some((long) => isSameDay(long.date, date))
+    )
+
+    // 地点が聞かれた市町村（都道府県を聞かれたらその中）にあれば、名前を示すまでもない
+    const pointName = (series: Series | undefined, code: string | undefined) => {
+      if (code === undefined || PREFECTURE.test(place.title)) return null
+      const class20 =
+        FORECAST_POINTS[code]?.class20 ??
+        stringOf(pointRows.find((row) => stringArray(row.amedas)[0] === code)?.class20)
+      return class20 !== undefined &&
+        municipalityOf(areas, class20) === municipalityOf(areas, area.class20)
+        ? null
+        : (series?.names.get(code) ?? null)
+    }
     return {
       locationTitle: place.title,
-      shortForecasts: buildShortForecasts(
-        forecast[0],
-        area.class10,
-        stringArray(point?.amedas)[0] ?? ''
+      shortForecasts: shownShort.filter(({ date }) => dayOf(date) >= today),
+      longForecasts: longForecasts.filter(
+        ({ date }) =>
+          dayOf(date) >= today && !shownShort.some((shown) => isSameDay(shown.date, date))
       ),
-      longForecasts: buildLongForecasts(forecast[1], weekAreas, tableRows(weekPointTable)),
+      shortForecastPoint: pointName(temperatures, point),
+      longForecastPoint: pointName(findSeries(weekly, 'tempsMin'), weekPoint),
       overview,
     }
   }
 
   async getWeatherMapUrl(): Promise<string> {
-    const list = await this.getJson(`${JMA}/weather_map/data/list.json`, FORECAST_LIFETIME)
-    const near = expectRecord(expectRecord(list, 'weather map response').near, 'weather map near')
-    const latest = stringArray(near.now).at(-1)
-    if (latest === undefined) {
-      throw new Error('weather mapが見つかりません')
-    }
+    const latest = await this.getJson(
+      `${JMA}/weather_map/data/list.json`,
+      FORECAST_LIFETIME,
+      (list) => {
+        const near = expectRecord(
+          expectRecord(list, 'weather map response').near,
+          'weather map near'
+        )
+        const file = stringArray(near.now).at(-1)
+        if (file === undefined) throw new Error('weather mapが見つかりません')
+        return file
+      }
+    )
     return `${JMA}/weather_map/data/png/${latest}`
   }
 
   async getLatestHimawariTarget(): Promise<HimawariTarget> {
-    const times = await this.getJson(
-      `${JMA}/himawari/data/satimg/targetTimes_fd.json`,
-      TARGET_TIME_LIFETIME
-    )
     // 古い順に並んでいる
-    const target = parseTargetTime(Array.isArray(times) ? times.at(-1) : undefined)
+    const target = await this.getJson(
+      `${JMA}/himawari/data/satimg/targetTimes_fd.json`,
+      TARGET_TIME_LIFETIME,
+      (times) => parseTargetTime(Array.isArray(times) ? times.at(-1) : undefined)
+    )
     const observedAt = parse(`${target.baseTime}Z`, 'yyyyMMddHHmmssX', this.clock.now())
     if (Number.isNaN(observedAt.getTime())) {
       throw new Error('himawariの観測時刻が不正です')
@@ -158,55 +207,64 @@ export class JmaWeatherProvider implements WeatherProvider {
   async renderHimawari(target: HimawariTarget): Promise<HimawariImage> {
     const title = `himawari-${target.baseTime}`
     const url = await this.imageUrls.get(title, IMAGE_LIFETIME, async () => {
-      const image = await this.tileMap.render([137, 34.5], 5, [
-        {
-          url: `${JMA}/himawari/data/satimg/${target.baseTime}/fd/${target.validTime}/B13/TBB/{z}/{x}/{y}.jpg`,
-          required: true,
-        },
-        { url: 'https://www.jma.go.jp/tile/jma/sat/{z}/{x}/{y}.png' },
-      ])
+      const image = await this.tileMap.render(
+        [137, 34.5],
+        5,
+        [
+          {
+            url: `${JMA}/himawari/data/satimg/${target.baseTime}/fd/${target.validTime}/B13/TBB/{z}/{x}/{y}.jpg`,
+            required: true,
+          },
+          { url: 'https://www.jma.go.jp/tile/jma/sat/{z}/{x}/{y}.png' },
+        ],
+        HIMAWARI_CREDIT
+      )
       return this.imageHost.upload(title, image)
     })
     return { target, url }
   }
 
   async renderRadar(location: string): Promise<RadarImage | null> {
-    const [place, times] = await Promise.all([
+    // 新しい順に並んでいる
+    const [place, target] = await Promise.all([
       this.locations.find(location),
-      this.getJson(`${JMA}/jmatile/data/nowc/targetTimes_N1.json`, TARGET_TIME_LIFETIME),
+      this.getJson(`${JMA}/jmatile/data/nowc/targetTimes_N1.json`, TARGET_TIME_LIFETIME, (times) =>
+        parseTargetTime(Array.isArray(times) ? times[0] : undefined)
+      ),
     ])
     if (place === null) {
       return null
     }
 
-    // 新しい順に並んでいる
-    const target = parseTargetTime(Array.isArray(times) ? times[0] : undefined)
     const key = `radar-${target.baseTime}-${place.coordinates.join()}`
     const url = await this.imageUrls.get(key, IMAGE_LIFETIME, async () => {
-      const image = await this.tileMap.render(place.coordinates, 9, [
-        { url: 'https://www.jma.go.jp/tile/gsi/pale/{z}/{x}/{y}.png' },
-        {
-          url: `${JMA}/jmatile/data/nowc/${target.baseTime}/none/${target.validTime}/surf/hrpns/{z}/{x}/{y}.png`,
-          // 雨雲があるのは偶数のzoomだけで、奇数では雨が降っていても透明なtileが返る
-          zoom: 8,
-          required: true,
-        },
-        { url: `${JMA}/jmatile/data/map/none/none/none/surf/mask/{z}/{x}/{y}.png` },
-      ])
+      const image = await this.tileMap.render(
+        place.coordinates,
+        9,
+        [
+          { url: 'https://www.jma.go.jp/tile/gsi/pale/{z}/{x}/{y}.png' },
+          {
+            url: `${JMA}/jmatile/data/nowc/${target.baseTime}/none/${target.validTime}/surf/hrpns/{z}/{x}/{y}.png`,
+            // 雨雲があるのは偶数のzoomだけで、奇数では雨が降っていても透明なtileが返る
+            zoom: 8,
+            required: true,
+            opacity: RAIN_OPACITY,
+          },
+          { url: `${JMA}/jmatile/data/map/none/none/none/surf/mask/{z}/{x}/{y}.png` },
+        ],
+        RADAR_CREDIT
+      )
       return this.imageHost.upload(`radar-${this.clock.unixTime()}`, image)
     })
     return { locationTitle: place.title, url }
   }
 
-  private getJson(url: string, lifetime: number): Promise<unknown> {
-    return this.documents.get(url, lifetime, async () => {
-      const { data } = await this.http.get<unknown>(url)
-      // 200で返る障害時のHTMLなどをcacheしない
-      if (typeof data !== 'object' || data === null) {
-        throw new Error(`JSONではない応答です: ${url}`)
-      }
-      return data
-    })
+  /** 障害時のHTMLや空の応答をcacheしないよう、形の確認までを1回の取得とする。 */
+  private getJson<T>(url: string, lifetime: number, parseData: (data: unknown) => T): Promise<T> {
+    // 同じURLは常に同じparseDataで読む
+    return this.documents.get(url, lifetime, async () =>
+      parseData((await this.http.get<unknown>(url)).data)
+    ) as Promise<T>
   }
 
   /** 全国地方公共団体code（5桁、政令市は区まで）と町名。海上など市区町村のない所ではnull。 */
@@ -230,11 +288,15 @@ export class JmaWeatherProvider implements WeatherProvider {
   /** 概況がなくても予報は返す。 */
   private async getOverview(file: string): Promise<string | null> {
     try {
-      const overview = await this.getJson(
+      return await this.getJson(
         `${JMA}/forecast/data/overview_forecast/${file}.json`,
-        FORECAST_LIFETIME
+        FORECAST_LIFETIME,
+        (overview) => {
+          const text = stringOf(expectRecord(overview, 'forecast overview').text)
+          if (text === undefined) throw new Error('forecast overviewの本文がありません')
+          return text
+        }
       )
-      return stringOf(expectRecord(overview, 'forecast overview').text) ?? null
     } catch (error) {
       this.logger.error('天気概況の取得に失敗しました', error)
       return null
@@ -244,12 +306,10 @@ export class JmaWeatherProvider implements WeatherProvider {
 
 /** 市区町村の一次細分区域（class10）と府県予報区（office）をarea.jsonから求める。 */
 function resolveForecastArea(
-  areaTable: unknown,
+  { class20s, class15s, class10s }: AreaTables,
   municipality: string,
   town: string
-): { class10: string; office: string } | null {
-  const root = expectRecord(areaTable, 'area response')
-  const class20s = expectRecord(root.class20s, 'class20s')
+): { class20: string; class10: string; office: string } | null {
   const codes = Object.keys(class20s).sort()
 
   const [part, towns] = SPLIT_PARTS[municipality] ?? []
@@ -268,12 +328,35 @@ function resolveForecastArea(
     return null
   }
 
-  const class15 = parentOf(class20s, code)
-  const class10 = parentOf(root.class15s, class15)
-  return { class10, office: parentOf(root.class10s, class10) }
+  const class10 = parentOf(class15s, parentOf(class20s, code))
+  return { class20: code, class10, office: parentOf(class10s, class10) }
 }
 
-/** 今日と明日の予報。気温は区域の代表地点（amedas）の値。 */
+/** 分割された部分や政令市の区を、同じ市町村とみなすための名前かcode。 */
+function municipalityOf({ class20s }: AreaTables, class20: string): string {
+  const row = class20s[class20]
+  const name = isRecord(row) ? stringOf(row.name) : undefined
+  return /^(.+市).+区$/.exec(name ?? '')?.[1] ?? class20.slice(0, 5)
+}
+
+function nearestPoint(
+  points: readonly string[],
+  [longitude, latitude]: readonly [number, number]
+): string | undefined {
+  const distance = (point: string) => {
+    const coordinates = FORECAST_POINTS[point]?.coordinates
+    if (coordinates === undefined) return Infinity
+    const east = (coordinates[0] - longitude) * Math.cos((latitude * Math.PI) / 180)
+    return Math.hypot(east, coordinates[1] - latitude)
+  }
+  // 位置の分からない地点だけなら、先頭の代表地点のまま
+  return points.reduce<string | undefined>(
+    (best, point) => (best === undefined || distance(point) < distance(best) ? point : best),
+    undefined
+  )
+}
+
+/** 府県天気予報。3日目は天気だけがある。 */
 function buildShortForecasts(report: unknown, class10: string, point: string): ShortForecast[] {
   const weather = findSeries(report, 'weathers')
   const precipitation = findSeries(report, 'pops')
@@ -282,7 +365,7 @@ function buildShortForecasts(report: unknown, class10: string, point: string): S
     throw new Error(`forecast responseに対象地域 ${class10} がありません`)
   }
 
-  return weather.times.slice(0, 2).map((time, index) => {
+  return weather.times.map((time, index) => {
     const day = time.slice(0, 10)
     return {
       date: parseDate(time),
@@ -299,21 +382,14 @@ function buildShortForecasts(report: unknown, class10: string, point: string): S
   })
 }
 
-/** 信頼度の付く3日目以降の予報。週間予報の区域は季節によって一次細分区域より広くなる。 */
-function buildLongForecasts(
-  report: unknown,
-  weekAreas: readonly string[],
-  weekPoints: readonly Record<string, unknown>[]
-): LongForecast[] {
+/** 週間天気予報。明日と明後日には信頼度がない。 */
+function buildLongForecasts(report: unknown, area: string, point: string): LongForecast[] {
   const weather = findSeries(report, 'reliabilities')
   const temperature = findSeries(report, 'tempsMin')
-  const area = weekAreas.find((code) => weather?.areas.has(code))
-  if (weather === undefined || area === undefined) {
+  if (weather?.areas.has(area) !== true) {
     return []
   }
-
-  const point = stringOf(weekPoints.find((row) => row.week === area)?.amedas) ?? ''
-  return weather.times.slice(2).map((time) => ({
+  return weather.times.map((time) => ({
     date: parseDate(time),
     reliability: valueAt(weather, area, 'reliabilities', time) ?? '-',
     minimumTemperature: valueAt(temperature, point, 'tempsMin', time) ?? '--',
@@ -331,12 +407,14 @@ function findSeries(report: unknown, key: string): Series | undefined {
   }
   for (const value of timeSeries) {
     const series = expectRecord(value, 'forecast timeSeries')
-    const areas = recordArray(series.areas).filter((area) => key in area)
-    if (areas.length > 0) {
+    const rows = recordArray(series.areas).filter((row) => key in row)
+    if (rows.length > 0) {
+      const areas = rows.map((row) => [expectRecord(row.area, 'forecast area'), row] as const)
       return {
         times: stringArray(series.timeDefines),
-        areas: new Map(
-          areas.map((area) => [stringOf(expectRecord(area.area, 'forecast area').code) ?? '', area])
+        areas: new Map(areas.map(([area, row]) => [stringOf(area.code) ?? '', row])),
+        names: new Map(
+          areas.map(([area]) => [stringOf(area.code) ?? '', stringOf(area.name) ?? ''])
         ),
       }
     }
@@ -380,9 +458,43 @@ function parentOf(table: unknown, code: string): string {
   return parent
 }
 
+function parseAreaTables(value: unknown): AreaTables {
+  const root = expectRecord(value, 'area response')
+  return {
+    class20s: expectFilledRecord(root.class20s, 'class20s'),
+    class15s: expectFilledRecord(root.class15s, 'class15s'),
+    class10s: expectFilledRecord(root.class10s, 'class10s'),
+  }
+}
+
 /** 府県予報区ごとの配列を1つにまとめる。 */
-function tableRows(value: unknown): Record<string, unknown>[] {
-  return Object.values(expectRecord(value, 'forecast area table')).flatMap(recordArray)
+function parseTableRows(value: unknown): Record<string, unknown>[] {
+  const rows = Object.values(expectRecord(value, 'forecast area table')).flatMap(recordArray)
+  if (rows.length === 0) throw new Error('forecast area tableが空です')
+  return rows
+}
+
+function parseWeekAreas(value: unknown): Record<string, string[]> {
+  const entries = Object.entries(expectRecord(value, 'week area table'))
+    .map(([class10, codes]) => [class10, stringArray(codes)] as const)
+    .filter(([, codes]) => codes.length > 0)
+  if (entries.length === 0) throw new Error('week area tableが空です')
+  return Object.fromEntries(entries)
+}
+
+/** [府県天気予報, 週間天気予報]。週間予報はないことがある。 */
+function parseForecastDocuments(value: unknown): [short: unknown, weekly: unknown] {
+  const [short, weekly = { timeSeries: [] }] = Array.isArray(value) ? (value as unknown[]) : []
+  if (findSeries(short, 'weathers') === undefined) {
+    throw new Error('forecast API responseの形式が不正です')
+  }
+  // timeSeriesがなければここで失敗にする
+  findSeries(weekly, 'reliabilities')
+  return [short, weekly]
+}
+
+function dayOf(date: Date): string {
+  return format(date, 'yyyy-MM-dd')
 }
 
 function recordArray(value: unknown): Record<string, unknown>[] {
@@ -404,6 +516,12 @@ function expectRecord(value: unknown, name: string): Record<string, unknown> {
     throw new Error(`${name}の形式が不正です`)
   }
   return value
+}
+
+function expectFilledRecord(value: unknown, name: string): Record<string, unknown> {
+  const record = expectRecord(value, name)
+  if (Object.keys(record).length === 0) throw new Error(`${name}が空です`)
+  return record
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

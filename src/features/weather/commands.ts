@@ -1,7 +1,12 @@
-import { format } from 'date-fns'
+import { addDays, format, isSameDay } from 'date-fns'
 
 import { defineCommand, type CommandContext, type CommandDefinition } from '@/core/command.js'
 import { WEATHER_CODES } from '@/data/weather-codes.js'
+import {
+  parseForecastArguments,
+  parseForecastPhrase,
+  type ForecastRequest,
+} from '@/features/weather/request.js'
 import type {
   ForecastReport,
   LocationProvider,
@@ -52,10 +57,11 @@ export function createWeatherCommands(
         let message: string
         switch (match.command) {
           case 'forecast':
-            message =
-              match.location.length === 0
-                ? '場所が不明です…'
-                : await forecastMessage(dependencies, match.location)
+            message = await forecastMessage(
+              dependencies,
+              parseForecastArguments(match.location),
+              context.clock.now()
+            )
             break
           case 'map':
             message = await weatherMapMessage(dependencies)
@@ -76,9 +82,16 @@ export function createWeatherCommands(
         return 'handled'
       },
     }),
-    locationCommand('weather-forecast-alias', /(\S+)の天気/i, async (context, location) => {
-      await context.reply(await forecastMessage(dependencies, location))
-      return 'handled'
+    defineCommand({
+      name: 'weather-forecast-alias',
+      match(content) {
+        const match = /(\S+)の天気(?!図)/.exec(content)
+        return match && parseForecastPhrase(content.slice(0, match.index), match[1] ?? '')
+      },
+      handle: async (context, request) => {
+        await context.reply(await forecastMessage(dependencies, request, context.clock.now()))
+        return 'handled'
+      },
     }),
     defineCommand({
       name: 'weather-map-alias',
@@ -113,7 +126,13 @@ export function formatForecast(report: ForecastReport): string {
     )
   }
 
-  if (report.longForecasts.length > 0) lines.push('---------------')
+  if (report.shortForecastPoint !== null && report.shortForecasts.length > 0) {
+    lines.push(`気温は${report.shortForecastPoint}の予想です`)
+  }
+
+  if (report.shortForecasts.length > 0 && report.longForecasts.length > 0) {
+    lines.push('---------------')
+  }
   for (const forecast of report.longForecasts) {
     const weather = WEATHER_CODES[forecast.weatherCode]?.[3] ?? String(forecast.weatherCode)
     lines.push(
@@ -122,8 +141,24 @@ export function formatForecast(report: ForecastReport): string {
       }/${forecast.maximumTemperature} ${forecast.precipitationProbability}% ${weather}`
     )
   }
+  if (
+    report.longForecastPoint !== null &&
+    report.longForecasts.length > 0 &&
+    (report.longForecastPoint !== report.shortForecastPoint || report.shortForecasts.length === 0)
+  ) {
+    lines.push(`気温は${report.longForecastPoint}の予想です`)
+  }
   if (report.overview !== null) lines.push('---------------', report.overview)
   return lines.join('\n')
+}
+
+/** 聞かれた日の行だけにする。その日の予報がなければ全体を返す。 */
+function onlyDay(report: ForecastReport, day: Date): ForecastReport {
+  const shortForecasts = report.shortForecasts.filter(({ date }) => isSameDay(date, day))
+  const longForecasts = report.longForecasts.filter(({ date }) => isSameDay(date, day))
+  return shortForecasts.length + longForecasts.length === 0
+    ? report
+    : { ...report, shortForecasts, longForecasts, overview: null }
 }
 
 /** 失敗の理由はlogに残し、利用者には決まった文を返す。 */
@@ -142,11 +177,14 @@ async function orFailureMessage(
 
 function forecastMessage(
   { weather, logger }: WeatherCommandDependencies,
-  location: string
+  { place, day }: ForecastRequest,
+  now: Date
 ): Promise<string> {
   return orFailureMessage(logger, '天気予報の取得に失敗しました', async () => {
-    const report = await weather.getForecast(location)
-    return report === null ? '知らない場所です…' : formatForecast(report)
+    if (place === '') return '場所が不明です…'
+    const report = await weather.getForecast(place)
+    if (report === null) return '知らない場所です…'
+    return formatForecast(day === undefined ? report : onlyDay(report, addDays(now, day)))
   })
 }
 

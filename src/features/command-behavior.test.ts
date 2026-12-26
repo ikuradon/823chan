@@ -135,6 +135,147 @@ describe('command behavior', () => {
     assert.match(message, /\(help\|ヘルプ\|へるぷ\)/)
   })
 
+  it('天気を聞く言い方から場所と日を読み、天気図は天気図で答える', async () => {
+    const places: string[] = []
+    const row = (day: number) => ({
+      date: new Date(`2026-07-${25 + day}T00:00:00+09:00`),
+      minimumTemperature: '20',
+      maximumTemperature: '30',
+    })
+    const weatherCommands = createWeatherCommands({
+      locations: { find: async () => null },
+      weather: {
+        getForecast: async (place) => {
+          places.push(place)
+          return {
+            locationTitle: place,
+            shortForecasts: [0, 1].map((day) => ({
+              ...row(day),
+              weather: '晴れ',
+              precipitationProbabilities: ['  0%'],
+            })),
+            longForecasts: [2, 3].map((day) => ({
+              ...row(day),
+              reliability: '-',
+              precipitationProbability: '10',
+              weatherCode: 100,
+            })),
+            shortForecastPoint: '弘前',
+            longForecastPoint: place === '青森' ? '弘前' : '青森',
+            overview: '概況',
+          }
+        },
+        getWeatherMapUrl: async () => 'https://weather.example/map.png',
+        getLatestHimawariTarget: async () => assert.fail(),
+        renderHimawari: async () => assert.fail(),
+        renderRadar: async () => assert.fail(),
+      },
+      logger: { info: () => undefined, error: () => undefined },
+    })
+    const ask = async (content: string) => {
+      const replies = await execute(content, {
+        commands: weatherCommands,
+        now: new Date('2026-07-25T01:00:00+09:00'),
+      })
+      assert.equal(replies.length, 1, content)
+      return replies[0] ?? ''
+    }
+
+    const usual = await ask('黒石の天気')
+    assert.equal(
+      usual,
+      [
+        '黒石の天気です！ (気象庁情報)',
+        '2026-07-25 20/30 晴れ',
+        '降水確率:   0%',
+        '2026-07-26 20/30 晴れ',
+        '降水確率:   0%',
+        '気温は弘前の予想です',
+        '---------------',
+        '2026-07-27 (-) 20/30 10% 晴',
+        '2026-07-28 (-) 20/30 10% 晴',
+        '気温は青森の予想です',
+        '---------------',
+        '概況',
+      ].join('\n')
+    )
+    const tomorrow =
+      '黒石の天気です！ (気象庁情報)\n2026-07-26 20/30 晴れ\n降水確率:   0%\n気温は弘前の予想です'
+    const dayAfter =
+      '黒石の天気です！ (気象庁情報)\n2026-07-27 (-) 20/30 10% 晴\n気温は青森の予想です'
+    const today =
+      '黒石の天気です！ (気象庁情報)\n2026-07-25 20/30 晴れ\n降水確率:   0%\n気温は弘前の予想です'
+    const threeDaysLater = dayAfter.replace('2026-07-27', '2026-07-28')
+    const cases: Array<[content: string, expected: string]> = [
+      ['明日の黒石の天気', tomorrow],
+      ['黒石の明日の朝の天気は？', tomorrow],
+      ['明日 黒石の天気', tomorrow],
+      ['黒石 明日の天気', tomorrow],
+      ['weather forecast 明日の黒石', tomorrow],
+      ['やぶみちゃん、あさっての黒石の天気', dayAfter],
+      ['今日明日の黒石の天気', usual],
+      ['週末の黒石の天気', usual],
+      ['土曜日の黒石の天気', usual],
+      ['今日は寒いね、黒石の天気教えて', usual],
+      ['朝の黒石の天気', usual],
+      ['黒石（明日）の天気', tomorrow],
+      ['（明日の黒石の天気）', tomorrow],
+      ['今日 明日 黒石の天気', usual],
+      ['今日の黒石の天気', today],
+      ['きょうの黒石の天気', today],
+      ['黒石のきょうの天気', today],
+      ['あすの黒石の天気', tomorrow],
+      ['黒石のあすの天気', tomorrow],
+      ['あす 黒石の天気', tomorrow],
+      ['黒石 あすの天気', tomorrow],
+      ['あすの朝の黒石の天気', tomorrow],
+      ['あす朝の黒石の天気', tomorrow],
+      ['黒石のあす朝の天気', tomorrow],
+      ['weather forecast あすの黒石', tomorrow],
+      ['あしたの黒石の天気', tomorrow],
+      ['黒石のあしたの天気', tomorrow],
+      ['明後日の黒石の天気', dayAfter],
+      ['黒石のあさっての天気', dayAfter],
+      ['しあさっての黒石の天気', threeDaysLater],
+      ['黒石の明明後日の天気', threeDaysLater],
+      ['明々後日の黒石の天気', threeDaysLater],
+      ['きょう あす 黒石の天気', usual],
+      ['黒石の天気は？ 弘前の天気は？', usual],
+      ['黒石の天気\n明日の弘前の天気', usual],
+    ]
+    for (const [content, expected] of cases) assert.equal(await ask(content), expected, content)
+    assert.deepEqual([...new Set(places)], ['黒石'])
+
+    // 前半と後半が同じ地点でも、後半の1日だけなら地点名を添える
+    assert.match(await ask('明後日の青森の天気'), /気温は弘前の予想です$/)
+
+    places.length = 0
+    const names =
+      '飛鳥 あすか あすか野 あすなろ きょうと きょうとし 明日香村 明日風 朝日町 夜須町 夜の森 今の浦 今治 日光 四日市 府中（広島）'.split(
+        ' '
+      )
+    for (const name of names) await ask(`${name}の天気`)
+    await ask('weather forecast 東京都 新宿区')
+    assert.deepEqual(places, [...names, '東京都 新宿区'])
+
+    places.length = 0
+    for (const phrase of [
+      '今の浦安',
+      '今の浦和',
+      '明日風間浦',
+      '夜の森岡',
+      '明日の夜の森',
+      '今の今の浦',
+    ]) {
+      await ask(`${phrase}の天気`)
+    }
+    assert.deepEqual(places, ['浦安', '浦和', '風間浦', '森岡', '夜の森', '今の浦'])
+
+    assert.equal(await ask('今日の天気'), '場所が不明です…')
+    assert.equal(await ask('nostr:npub1abc 明日の天気'), '場所が不明です…')
+    assert.equal(await ask('東京の天気図'), '現在の天気図です！\nhttps://weather.example/map.png')
+  })
+
   it('外部serviceに失敗したら理由をlogに残して返信し、ひまわりのcacheは変えない', async () => {
     const errors: unknown[][] = []
     const fail = async () => Promise.reject(new Error('upload failed'))
@@ -180,6 +321,7 @@ async function execute(
     user?: ReturnType<typeof createDefaultUserState>
     commands?: ReturnType<typeof createAccessCommands>
     system?: ReturnType<typeof createDefaultSystemState>
+    now?: Date
   } = {}
 ): Promise<string[]> {
   const replies: string[] = []
@@ -188,7 +330,7 @@ async function execute(
     system: options.system ?? createDefaultSystemState(),
     user: options.user ?? createDefaultUserState(),
     clock: {
-      now: () => new Date(1_000_000),
+      now: () => options.now ?? new Date(1_000_000),
       unixTime: () => 1_000,
     },
     random: { next: () => 0 },
