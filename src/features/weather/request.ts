@@ -20,10 +20,10 @@ const DAYS: Readonly<Record<string, number>> = {
 }
 /** 地名の一部とは考えにくく、「明日東京」のように続けて書かれても除く言葉。明日香・明日風は地名。 */
 const TIME =
-  'しあさって|明[々明]後日|明後日|あさって|今日|本日|今朝|今夜|今晩|明日(?![香風])|あした|明朝|明晩|[今来]?週末|[今来再]週|' +
+  'しあさって|明[々明]後日|明後日|あさって|今日|本日|今朝|今夜|今晩|明日(?!香|風(?:の|$))|あした|明朝|明晩|[今来]?週末|[今来再]週|' +
   '(?:\\d{1,2}[月/])?\\d{1,2}日(?!市)|\\d{1,2}/\\d{1,2}|[月火水木金土日]曜日?'
 /** 地名の一部にもなる（朝日、夜須）ので、「の」などで切れているときだけ除く言葉。夜の森・今の浦は地名。 */
-const PART = '今(?!の浦)|現在|あす|朝|昼|夕方|夜(?!の森)|晩|午前|午後|週間'
+const PART = '今(?!の浦(?:の|$))|現在|あす|朝|昼|夕方|夜(?!の森(?:の|$))|晩|午前|午後|週間'
 const LEADING = new RegExp(`^(?:(${TIME})[のはも]?|(?:${PART})(?:[のはも]|$))`)
 const TRAILING = new RegExp(`(?:[のはも]?(${TIME})|(?:[のはも]|(?<=${TIME}))(?:${PART}))$`)
 
@@ -45,7 +45,14 @@ function splitTime(phrase: string): { place: string; times: string[] } {
  * 後ろから時の言葉と地名を1つ読み、関係のない言葉が出たらやめる。
  */
 export function parseForecastPhrase(before: string, phrase: string): ForecastRequest {
-  const phrases = [...before.split(/\s+/), ...phrase.split(/[、。，．,!！?？「」『』]/)]
+  const text = phrase
+    // 「東京（明日）」の括弧は外し、「府中（広島）」は残す
+    .replace(/[（(]([^（）()]*)[）)]/g, (whole, inner: string) =>
+      splitTime(inner).place === '' ? `、${inner}、` : whole
+    )
+    // 「（明日の東京の天気）」の閉じていない括弧
+    .replace(/[（(](?=[^）)]*$)/g, '、')
+  const phrases = [...before.split(/\s+/), ...text.split(/[、。，．,!！?？「」『』]/)]
 
   let place = ''
   const times: string[] = []

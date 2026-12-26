@@ -215,6 +215,8 @@ describe('command behavior', () => {
       ['土曜日の黒石の天気', usual],
       ['今日は寒いね、黒石の天気教えて', usual],
       ['朝の黒石の天気', usual],
+      ['黒石（明日）の天気', tomorrow],
+      ['（明日の黒石の天気）', tomorrow],
       ['今日 明日 黒石の天気', usual],
       ['しあさっての黒石の天気', usual],
       ['黒石の明明後日の天気', usual],
@@ -234,6 +236,19 @@ describe('command behavior', () => {
     for (const name of names) await ask(`${name}の天気`)
     await ask('weather forecast 東京都 新宿区')
     assert.deepEqual(places, [...names, '東京都 新宿区'])
+
+    places.length = 0
+    for (const phrase of [
+      '今の浦安',
+      '今の浦和',
+      '明日風間浦',
+      '夜の森岡',
+      '明日の夜の森',
+      '今の今の浦',
+    ]) {
+      await ask(`${phrase}の天気`)
+    }
+    assert.deepEqual(places, ['浦安', '浦和', '風間浦', '森岡', '夜の森', '今の浦'])
 
     assert.equal(await ask('今日の天気'), '場所が不明です…')
     assert.equal(await ask('nostr:npub1abc 明日の天気'), '場所が不明です…')
