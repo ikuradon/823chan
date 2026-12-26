@@ -19,9 +19,13 @@ export function createWeatherCommands(
   dependencies: WeatherCommandDependencies
 ): CommandDefinition[] {
   const locationHandler = async (context: CommandContext, location: string) => {
-    const result = await dependencies.locations.find(location)
     await context.reply(
-      result === null ? 'わかりませんでした…' : `${location}は${result.title}にあるみたいです！`
+      await orFailureMessage(dependencies.logger, '場所の検索に失敗しました', async () => {
+        const result = await dependencies.locations.find(location)
+        return result === null
+          ? 'わかりませんでした…'
+          : `${location}は${result.title}にあるみたいです！`
+      })
     )
     return 'handled' as const
   }
@@ -54,7 +58,7 @@ export function createWeatherCommands(
                 : await forecastMessage(dependencies, match.location)
             break
           case 'map':
-            message = await weatherMapMessage(dependencies.weather)
+            message = await weatherMapMessage(dependencies)
             break
           case 'himawari':
             message = await himawariMessage(dependencies, context.system.himawariCache)
@@ -80,7 +84,7 @@ export function createWeatherCommands(
       name: 'weather-map-alias',
       match: regexMatch(/天気図/i),
       handle: async (context) => {
-        await context.reply(await weatherMapMessage(dependencies.weather))
+        await context.reply(await weatherMapMessage(dependencies))
         return 'handled'
       },
     }),
@@ -109,7 +113,7 @@ export function formatForecast(report: ForecastReport): string {
     )
   }
 
-  lines.push('---------------')
+  if (report.longForecasts.length > 0) lines.push('---------------')
   for (const forecast of report.longForecasts) {
     const weather = WEATHER_CODES[forecast.weatherCode]?.[3] ?? String(forecast.weatherCode)
     lines.push(
@@ -118,37 +122,52 @@ export function formatForecast(report: ForecastReport): string {
       }/${forecast.maximumTemperature} ${forecast.precipitationProbability}% ${weather}`
     )
   }
-  lines.push('---------------', report.overview)
+  if (report.overview !== null) lines.push('---------------', report.overview)
   return lines.join('\n')
 }
 
-async function forecastMessage(
-  dependencies: WeatherCommandDependencies,
-  location: string
+/** 失敗の理由はlogに残し、利用者には決まった文を返す。 */
+async function orFailureMessage(
+  logger: Logger,
+  logMessage: string,
+  createMessage: () => Promise<string>
 ): Promise<string> {
   try {
-    const report = await dependencies.weather.getForecast(location)
-    return report === null ? '知らない場所です…' : formatForecast(report)
+    return await createMessage()
   } catch (error) {
-    dependencies.logger.error('天気予報の取得に失敗しました', error)
+    logger.error(logMessage, error)
     return '何か問題が発生しました…'
   }
 }
 
-async function weatherMapMessage(weather: WeatherProvider): Promise<string> {
-  return `現在の天気図です！\n${await weather.getWeatherMapUrl()}`
+function forecastMessage(
+  { weather, logger }: WeatherCommandDependencies,
+  location: string
+): Promise<string> {
+  return orFailureMessage(logger, '天気予報の取得に失敗しました', async () => {
+    const report = await weather.getForecast(location)
+    return report === null ? '知らない場所です…' : formatForecast(report)
+  })
 }
 
-async function himawariMessage(
-  dependencies: WeatherCommandDependencies,
+function weatherMapMessage({ weather, logger }: WeatherCommandDependencies): Promise<string> {
+  return orFailureMessage(
+    logger,
+    '天気図の取得に失敗しました',
+    async () => `現在の天気図です！\n${await weather.getWeatherMapUrl()}`
+  )
+}
+
+function himawariMessage(
+  { weather, logger }: WeatherCommandDependencies,
   cache: { lastHimawariDate: number; lastHimawariUrl: string }
 ): Promise<string> {
-  try {
-    const target = await dependencies.weather.getLatestHimawariTarget()
+  return orFailureMessage(logger, 'ひまわり画像の生成に失敗しました', async () => {
+    const target = await weather.getLatestHimawariTarget()
     const targetUnixTime = Math.floor(target.observedAt.getTime() / 1_000)
 
     if (targetUnixTime > cache.lastHimawariDate) {
-      const image = await dependencies.weather.renderHimawari(target)
+      const image = await weather.renderHimawari(target)
       cache.lastHimawariDate = targetUnixTime
       cache.lastHimawariUrl = image.url
     }
@@ -156,25 +175,19 @@ async function himawariMessage(
     return `${format(target.observedAt, 'yyyy-MM-dd HH:mm')}現在の気象衛星ひまわりの画像です！\n${
       cache.lastHimawariUrl
     }`
-  } catch (error) {
-    dependencies.logger.error('ひまわり画像の生成に失敗しました', error)
-    return '何か問題が発生しました…'
-  }
+  })
 }
 
-async function radarMessage(
-  dependencies: WeatherCommandDependencies,
+function radarMessage(
+  { weather, logger }: WeatherCommandDependencies,
   location: string
 ): Promise<string> {
-  try {
-    const image = await dependencies.weather.renderRadar(location)
+  return orFailureMessage(logger, '雨雲画像の生成に失敗しました', async () => {
+    const image = await weather.renderRadar(location)
     return image === null
       ? '知らない場所です…'
       : `${image.locationTitle}付近の雨雲の状態です！ (気象庁情報)\n${image.url}`
-  } catch (error) {
-    dependencies.logger.error('雨雲画像の生成に失敗しました', error)
-    return '何か問題が発生しました…'
-  }
+  })
 }
 
 function locationCommand(

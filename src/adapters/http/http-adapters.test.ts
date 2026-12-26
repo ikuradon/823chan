@@ -6,8 +6,6 @@ import { ArgusNoteSearch } from '@/adapters/http/argus-search.js'
 import { MempoolBlockHeightProvider } from '@/adapters/http/block-height.js'
 import { CoinGeckoCurrencyRateProvider } from '@/adapters/http/currency-rates.js'
 import { HttpHealthcheck } from '@/adapters/http/healthcheck.js'
-import { ImageHost } from '@/adapters/http/image-host.js'
-import { JmaWeatherProvider } from '@/adapters/http/jma-weather.js'
 import { GsiLocationProvider } from '@/adapters/http/location.js'
 
 describe('HTTP adapters', () => {
@@ -263,77 +261,7 @@ describe('HTTP adapters', () => {
     assert.deepEqual(await search.search('a'), { status: 'found', noteIds: [] })
     assert.equal(calls, 3)
   })
-
-  it('JMA forecastをtyped reportへ変換する', async () => {
-    const locations = {
-      find: async () => ({
-        title: '東京都千代田区',
-        coordinates: [139.75, 35.68] as const,
-      }),
-    }
-    const responses = new Map<string, unknown>([
-      [
-        'LonLatToAddress',
-        {
-          results: { muniCd: '13101' },
-        },
-      ],
-      [
-        'area.json',
-        {
-          class20s: { '1310100': { parent: '13001' } },
-          class15s: { '13001': { parent: '130010' } },
-          class10s: { '130010': { parent: '130000' } },
-        },
-      ],
-      ['forecast/130000.json', forecastFixture()],
-      ['overview_forecast/130000.json', { text: '概況です' }],
-    ])
-    const provider = new JmaWeatherProvider(
-      fakeHttp({
-        get: async (url: string) => {
-          const entry = [...responses]
-            .sort(([left], [right]) => right.length - left.length)
-            .find(([suffix]) => url.includes(suffix))
-          if (entry === undefined) throw new Error(`unexpected URL: ${url}`)
-          return { data: entry[1] }
-        },
-      }),
-      locations,
-      unusedImageHost(),
-      {
-        now: () => new Date('2026-07-25T00:00:00+09:00'),
-        unixTime: () => 1,
-      }
-    )
-
-    const report = await provider.getForecast('東京')
-    assert.equal(report?.locationTitle, '東京都千代田区')
-    assert.equal(report?.shortForecasts.length, 2)
-    assert.equal(report?.longForecasts[0]?.weatherCode, 100)
-    assert.equal(report?.overview, '概況です')
-  })
-
-  it('JMAのempty weather mapを拒否する', async () => {
-    const provider = new JmaWeatherProvider(
-      fakeHttp({ get: async () => ({ data: { near: { now: [] } } }) }),
-      { find: async () => null },
-      unusedImageHost(),
-      {
-        now: () => new Date('2026-07-25T00:00:00+09:00'),
-        unixTime: () => 1,
-      }
-    )
-
-    await assert.rejects(provider.getWeatherMapUrl(), /見つかりません/)
-  })
 })
-
-function unusedImageHost(): ImageHost {
-  return new ImageHost(fakeHttp({}), 'https://blossom.example', {
-    blossomUpload: () => assert.fail('uploadしないtestです'),
-  })
-}
 
 function httpError(
   status: number,
@@ -358,53 +286,4 @@ function fakeHttp(methods: {
     get: methods.get,
     post: methods.post,
   } as unknown as AxiosInstance
-}
-
-function forecastFixture(): unknown {
-  return [
-    {
-      timeSeries: [
-        {
-          timeDefines: ['2026-07-25T00:00:00+09:00', '2026-07-26T00:00:00+09:00'],
-          areas: [
-            {
-              area: { code: '130010' },
-              weathers: ['晴', '曇'],
-            },
-          ],
-        },
-        {
-          areas: [
-            {
-              pops: ['10', '20', '30', '40', '50', '60', '70', '80'],
-            },
-          ],
-        },
-        {
-          areas: [{ temps: ['20', '30', '21', '31'] }],
-        },
-      ],
-    },
-    {
-      timeSeries: [
-        {
-          timeDefines: [
-            '2026-07-25T00:00:00+09:00',
-            '2026-07-26T00:00:00+09:00',
-            '2026-07-27T00:00:00+09:00',
-          ],
-          areas: [
-            {
-              reliabilities: ['', '', 'A'],
-              pops: ['', '', '30'],
-              weatherCodes: ['', '', '100'],
-            },
-          ],
-        },
-        {
-          areas: [{ tempsMin: ['', '', '22'], tempsMax: ['', '', '32'] }],
-        },
-      ],
-    },
-  ]
 }

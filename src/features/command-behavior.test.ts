@@ -135,14 +135,14 @@ describe('command behavior', () => {
     assert.match(message, /\(help\|ヘルプ\|へるぷ\)/)
   })
 
-  it('画像のuploadに失敗したら理由をlogに残して返信し、ひまわりのcacheは変えない', async () => {
+  it('外部serviceに失敗したら理由をlogに残して返信し、ひまわりのcacheは変えない', async () => {
     const errors: unknown[][] = []
     const fail = async () => Promise.reject(new Error('upload failed'))
     const weatherCommands = createWeatherCommands({
-      locations: { find: async () => null },
+      locations: { find: fail },
       weather: {
-        getForecast: async () => null,
-        getWeatherMapUrl: async () => '',
+        getForecast: fail,
+        getWeatherMapUrl: fail,
         getLatestHimawariTarget: async () => ({
           baseTime: '20260725000000',
           validTime: '20260725000000',
@@ -155,13 +155,21 @@ describe('command behavior', () => {
     })
     const system = createDefaultSystemState()
     const before = structuredClone(system.himawariCache)
-    for (const content of ['ひまわり', 'weather himawari', 'weather radar 東京']) {
+    const contents = [
+      'ひまわり',
+      'weather himawari',
+      'weather radar 東京',
+      '東京の天気',
+      '天気図',
+      '東京はどこ',
+    ]
+    for (const content of contents) {
       assert.deepEqual(await execute(content, { commands: weatherCommands, system }), [
         '何か問題が発生しました…',
       ])
     }
     assert.deepEqual(system.himawariCache, before)
-    assert.equal(errors.length, 3)
+    assert.equal(errors.length, contents.length)
     assert.match(String(errors[0]?.[1]), /upload failed/)
   })
 })

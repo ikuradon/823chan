@@ -70,7 +70,7 @@ export async function main(): Promise<void> {
     },
     weather: {
       locations,
-      weather: new JmaWeatherProvider(http, locations, imageHost, clock),
+      weather: new JmaWeatherProvider(http, locations, imageHost, clock, consoleLogger),
       logger: consoleLogger,
     },
     relayQuery,
