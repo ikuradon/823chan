@@ -7,25 +7,36 @@ export interface ForecastRequest {
 
 const DAYS: Readonly<Record<string, number>> = {
   今日: 0,
+  きょう: 0,
   本日: 0,
   今朝: 0,
   今夜: 0,
   今晩: 0,
   明日: 1,
   あした: 1,
+  あす: 1,
   明朝: 1,
   明晩: 1,
   明後日: 2,
   あさって: 2,
+  明明後日: 3,
+  明々後日: 3,
+  しあさって: 3,
 }
 /** 地名の一部とは考えにくく、「明日東京」のように続けて書かれても除く言葉。明日香・明日風は地名。 */
 const TIME =
   'しあさって|明[々明]後日|明後日|あさって|今日|本日|今朝|今夜|今晩|明日(?!香|風(?:の|$))|あした|明朝|明晩|[今来]?週末|[今来再]週|' +
   '(?:\\d{1,2}[月/])?\\d{1,2}日(?!市)|\\d{1,2}/\\d{1,2}|[月火水木金土日]曜日?'
 /** 地名の一部にもなる（朝日、夜須）ので、「の」などで切れているときだけ除く言葉。夜の森・今の浦は地名。 */
-const PART = '今(?!の浦(?:の|$))|現在|あす|朝|昼|夕方|夜(?!の森(?:の|$))|晩|午前|午後|週間'
-const LEADING = new RegExp(`^(?:(${TIME})[のはも]?|(?:${PART})(?:[のはも]|$))`)
-const TRAILING = new RegExp(`(?:[のはも]?(${TIME})|(?:[のはも]|(?<=${TIME}))(?:${PART}))$`)
+const PART = '今(?!の浦(?:の|$))|現在|朝|昼|夕方|夜(?!の森(?:の|$))|晩|午前|午後|週間'
+/** 日を指すが「あすか」「きょうと」の一部にもなるので、PARTと同じく切れているときだけ除く言葉。 */
+const KANA_DAY = 'あす|きょう'
+const LEADING = new RegExp(
+  `^(?:(${TIME})[のはも]?|(${KANA_DAY})(?=(?:${PART})?(?:[のはも]|$))[のはも]?|(?:${PART})(?:[のはも]|$))`
+)
+const TRAILING = new RegExp(
+  `(?:[のはも]?(${TIME})|[のはも](${KANA_DAY})|(?:[のはも]|(?<=${TIME}|[のはも](?:${KANA_DAY})))(?:${PART}))$`
+)
 
 /** 「明日の東京」「東京の明日の朝」から時の言葉を除く。 */
 function splitTime(phrase: string): { place: string; times: string[] } {
@@ -33,7 +44,8 @@ function splitTime(phrase: string): { place: string; times: string[] } {
   let place = phrase
   for (const pattern of [LEADING, TRAILING]) {
     for (let match = pattern.exec(place); match !== null; match = pattern.exec(place)) {
-      if (match[1] !== undefined) times.push(match[1])
+      const time = match[1] ?? match[2]
+      if (time !== undefined) times.push(time)
       place = place.replace(pattern, '')
     }
   }

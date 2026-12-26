@@ -203,6 +203,9 @@ describe('command behavior', () => {
       '黒石の天気です！ (気象庁情報)\n2026-07-26 20/30 晴れ\n降水確率:   0%\n気温は弘前の予想です'
     const dayAfter =
       '黒石の天気です！ (気象庁情報)\n2026-07-27 (-) 20/30 10% 晴\n気温は青森の予想です'
+    const today =
+      '黒石の天気です！ (気象庁情報)\n2026-07-25 20/30 晴れ\n降水確率:   0%\n気温は弘前の予想です'
+    const threeDaysLater = dayAfter.replace('2026-07-27', '2026-07-28')
     const cases: Array<[content: string, expected: string]> = [
       ['明日の黒石の天気', tomorrow],
       ['黒石の明日の朝の天気は？', tomorrow],
@@ -218,8 +221,25 @@ describe('command behavior', () => {
       ['黒石（明日）の天気', tomorrow],
       ['（明日の黒石の天気）', tomorrow],
       ['今日 明日 黒石の天気', usual],
-      ['しあさっての黒石の天気', usual],
-      ['黒石の明明後日の天気', usual],
+      ['今日の黒石の天気', today],
+      ['きょうの黒石の天気', today],
+      ['黒石のきょうの天気', today],
+      ['あすの黒石の天気', tomorrow],
+      ['黒石のあすの天気', tomorrow],
+      ['あす 黒石の天気', tomorrow],
+      ['黒石 あすの天気', tomorrow],
+      ['あすの朝の黒石の天気', tomorrow],
+      ['あす朝の黒石の天気', tomorrow],
+      ['黒石のあす朝の天気', tomorrow],
+      ['weather forecast あすの黒石', tomorrow],
+      ['あしたの黒石の天気', tomorrow],
+      ['黒石のあしたの天気', tomorrow],
+      ['明後日の黒石の天気', dayAfter],
+      ['黒石のあさっての天気', dayAfter],
+      ['しあさっての黒石の天気', threeDaysLater],
+      ['黒石の明明後日の天気', threeDaysLater],
+      ['明々後日の黒石の天気', threeDaysLater],
+      ['きょう あす 黒石の天気', usual],
       ['黒石の天気は？ 弘前の天気は？', usual],
       ['黒石の天気\n明日の弘前の天気', usual],
     ]
@@ -230,9 +250,10 @@ describe('command behavior', () => {
     assert.match(await ask('明後日の青森の天気'), /気温は弘前の予想です$/)
 
     places.length = 0
-    const names = '明日香村 明日風 朝日町 夜須町 夜の森 今の浦 今治 日光 四日市 府中（広島）'.split(
-      ' '
-    )
+    const names =
+      '飛鳥 あすか あすか野 あすなろ きょうと きょうとし 明日香村 明日風 朝日町 夜須町 夜の森 今の浦 今治 日光 四日市 府中（広島）'.split(
+        ' '
+      )
     for (const name of names) await ask(`${name}の天気`)
     await ask('weather forecast 東京都 新宿区')
     assert.deepEqual(places, [...names, '東京都 新宿区'])
