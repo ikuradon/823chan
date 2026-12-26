@@ -27,6 +27,13 @@ const fixture = JSON.parse(
 const BOSAI = 'https://www.jma.go.jp/bosai/'
 const tokyo = fixture.places['東京都千代田区'] ?? assert.fail()
 
+/** 週間予報がないと現れる3日目の行を除く。 */
+function withoutThirdDay(report: unknown): unknown {
+  const copy = structuredClone(report) as { timeSeries: { timeDefines: string[] }[] }
+  copy.timeSeries[0]?.timeDefines.splice(2)
+  return copy
+}
+
 interface SetupOptions {
   documents?: Record<string, unknown>
   reverse?: unknown
@@ -38,7 +45,7 @@ function setup({ documents = {}, reverse, tile }: SetupOptions = {}) {
   const requests: string[] = []
   const uploads: Buffer[] = []
   const errors: string[] = []
-  const broken = new Set<string>()
+  const broken = new Map<string, unknown>()
   const all: Record<string, unknown> = { ...fixture.documents, ...documents }
   const http = {
     get: async (url: string, options?: { params?: { lon: number } }) => {
@@ -50,7 +57,7 @@ function setup({ documents = {}, reverse, tile }: SetupOptions = {}) {
         return { data: reverse ?? place?.reverse }
       }
       if (/\.(?:png|jpg)$/.test(url) && tile !== undefined) return { data: await tile(url) }
-      if (broken.has(url.replace(BOSAI, ''))) return { data: '<html>maintenance</html>' }
+      if (broken.has(url.replace(BOSAI, ''))) return { data: broken.get(url.replace(BOSAI, '')) }
       const data = all[url.replace(BOSAI, '')]
       if (data === undefined) throw new Error(`404 ${url}`)
       return { data }
@@ -87,8 +94,10 @@ describe('JmaWeatherProvider forecast', () => {
   it('発表時刻によって違う降水確率と気温の並びを読む', async () => {
     const file = 'forecast/data/forecast/130000.json'
     const morning = setup({ documents: { [file]: fixture.tokyo05 } })
+    morning.state.now = Date.parse('2026-12-06T06:30:00+09:00')
     assert.equal(await morning.answer('東京都千代田区'), fixture.tokyoAnswers['05'])
     const evening = setup({ documents: { [file]: fixture.tokyo17 } })
+    evening.state.now = Date.parse('2026-12-04T17:30:00+09:00')
     assert.equal(await evening.answer('東京都千代田区'), fixture.tokyoAnswers['17'])
   })
 
@@ -107,7 +116,7 @@ describe('JmaWeatherProvider forecast', () => {
     ]
     for (const [muniCd, lv01Nm, expected] of cases) {
       const { answer } = setup({ reverse: { results: { muniCd, lv01Nm } } })
-      const text = await answer('宮城県仙台市')
+      const text = (await answer('宮城県仙台市'))?.replace(/気温は.+の予想です\n/, '')
       assert.equal(text?.split('\n').slice(1).join('\n'), expected, `${muniCd} ${lv01Nm}`)
     }
   })
@@ -137,12 +146,78 @@ describe('JmaWeatherProvider forecast', () => {
     }
   })
 
-  it('200で返ったHTMLをcacheしない', async () => {
-    const { answer, broken } = setup()
-    broken.add('common/const/area.json')
-    await assert.rejects(answer('東京都千代田区'), /JSONではない応答/)
-    broken.clear()
-    assert.equal(await answer('東京都千代田区'), fixture.answers['東京都千代田区'])
+  it('200で返ったHTMLや形の違うJSONをcacheしない', async () => {
+    const paths = [
+      'common/const/area.json',
+      'forecast/const/forecast_area.json',
+      'forecast/const/week_area05.json',
+      'forecast/const/week_area.json',
+      'forecast/data/forecast/130000.json',
+    ]
+    for (const path of paths) {
+      for (const body of ['<html>maintenance</html>', {}, []]) {
+        const { answer, broken } = setup()
+        broken.set(path, body)
+        await assert.rejects(answer('東京都千代田区'), Error, path)
+        broken.clear()
+        assert.equal(await answer('東京都千代田区'), fixture.answers['東京都千代田区'], path)
+      }
+    }
+  })
+
+  it('どの時刻でも、今日から週末まで抜けも昨日もなく並べる', async () => {
+    const file = 'forecast/data/forecast/130000.json'
+    const cases = [
+      [fixture.tokyo05, '2026-12-06T05:30:00+09:00'],
+      [fixture.tokyo05, '2026-12-06T10:30:00+09:00'],
+      [fixture.documents[file], '2026-12-26T12:30:00+09:00'],
+      [fixture.tokyo17, '2026-12-04T17:30:00+09:00'],
+      [fixture.tokyo17, '2026-12-04T23:59:00+09:00'],
+      [fixture.tokyo17, '2026-12-05T00:00:00+09:00'],
+      [fixture.tokyo17, '2026-12-05T04:59:00+09:00'],
+    ] as const
+    for (const [report, time] of cases) {
+      const { weather, state } = setup({ documents: { [file]: report } })
+      state.now = Date.parse(time)
+      const forecast = await weather.getForecast('東京都千代田区')
+      const dates = [...(forecast?.shortForecasts ?? []), ...(forecast?.longForecasts ?? [])].map(
+        ({ date }) =>
+          Math.floor(
+            (date.getTime() - Date.parse(`${time.slice(0, 10)}T00:00:00+09:00`)) / 86_400_000
+          )
+      )
+      assert.ok(dates.length >= 7, time)
+      assert.deepEqual(dates, [...dates.keys()], time)
+    }
+  })
+
+  it('週間予報がなければ、明後日は府県天気予報の天気を使う', async () => {
+    const file = 'forecast/data/forecast/130000.json'
+    const [short] = fixture.documents[file] as unknown[]
+    const { weather } = setup({ documents: { [file]: [short] } })
+    const forecast = await weather.getForecast('東京都千代田区')
+    assert.equal(forecast?.shortForecasts.length, 3)
+    assert.equal(forecast?.shortForecasts[2]?.maximumTemperature, '--')
+    assert.notEqual(forecast?.shortForecasts[2]?.weather, '--')
+  })
+
+  it('同じ予報区の中で最も近い地点の気温を使い、別の市町村なら地点名を示す', async () => {
+    const at = async (title: string, coordinates: [number, number], muniCd: string) => {
+      fixture.places[title] = { title, coordinates, reverse: { results: { muniCd, lv01Nm: '−' } } }
+      const { weather } = setup()
+      const report = await weather.getForecast(title)
+      delete fixture.places[title]
+      return [
+        report?.shortForecasts[1]?.minimumTemperature,
+        report?.shortForecastPoint,
+        report?.longForecastPoint,
+      ]
+    }
+    assert.deepEqual(await at('青森県弘前市', [140.4641, 40.6031], '02202'), ['-6', null, '青森'])
+    assert.deepEqual(await at('青森県黒石市', [140.5945, 40.6425], '02204'), ['-6', '弘前', '青森'])
+    assert.deepEqual(await at('青森県平内町', [140.9558, 40.9258], '02301'), ['-5', '青森', '青森'])
+    assert.deepEqual(await at('東京都渋谷区', [139.6977, 35.6637], '13113'), ['1', '東京', '東京'])
+    assert.deepEqual(await at('東京都', [139.6917, 35.6896], '13104'), ['1', null, null])
   })
 
   it('概況や週間予報がなくても、ある分を返す', async () => {
@@ -150,7 +225,7 @@ describe('JmaWeatherProvider forecast', () => {
     const [short] = fixture.documents[file] as unknown[]
     const { answer, errors } = setup({
       documents: {
-        [file]: [short, { timeSeries: [] }],
+        [file]: [withoutThirdDay(short), { timeSeries: [] }],
         'forecast/data/overview_forecast/130000.json': undefined,
       },
     })
@@ -228,11 +303,26 @@ describe('JmaWeatherProvider images', () => {
     assert.ok(rain.every((url) => url.includes('/20261226033500/surf/hrpns/8/')))
     assert.equal(new Set(requests).size, requests.length)
 
-    // 隙間なく全面に重なっている
-    const { width, height, channels } = await sharp(uploads[0]).metadata()
+    const { width, height } = await sharp(uploads[0]).metadata()
     assert.deepEqual([width, height], [1024, 1024])
-    const { channels: stats } = await sharp(uploads[0]).stats()
-    assert.ok((stats[0]?.max ?? 255) < 10 && (stats[2]?.min ?? 0) > 245, `channels ${channels}`)
+    // 右下の出典を除き、隙間なく半透明に重なっている
+    const { channels } = await sharp(
+      await sharp(uploads[0])
+        .extract({ left: 0, top: 0, width: 1024, height: 940 })
+        .png()
+        .toBuffer()
+    ).stats()
+    const [red, , blueChannel] = channels
+    assert.ok((red?.min ?? 0) > 80 && (red?.max ?? 255) < 130, `${red?.min}-${red?.max}`)
+    assert.ok((blueChannel?.min ?? 0) > 240)
+    // 出典は明るい地に暗い文字
+    const credit = await sharp(
+      await sharp(uploads[0])
+        .extract({ left: 500, top: 970, width: 500, height: 50 })
+        .png()
+        .toBuffer()
+    ).stats()
+    assert.ok((credit.channels[0]?.min ?? 255) < 80 && (credit.channels[0]?.max ?? 0) > 200)
   })
 
   it('雨雲のtileが欠けたら「雨なし」に見える画像を出さず、背景の欠けは許す', async () => {
@@ -268,7 +358,7 @@ describe('JmaWeatherProvider images', () => {
     const { data, info } = await sharp(uploads[0]).raw().toBuffer({ resolveWithObject: true })
     const red = (x: number, y: number) => data[(y * info.width + x) * info.channels] ?? -1
     // zoom 8の227/100はzoom 9の454〜455列、200〜201行にあたる
-    assert.ok(red(512, 512) < 20)
+    assert.ok(red(512, 512) < 130)
     assert.ok(red(280, 512) > 235 && red(860, 512) > 235)
     assert.ok(red(512, 70) > 235 && red(512, 650) > 235)
   })

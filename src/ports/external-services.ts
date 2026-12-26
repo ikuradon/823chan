@@ -55,6 +55,9 @@ export interface ForecastReport {
   locationTitle: string
   shortForecasts: readonly ShortForecast[]
   longForecasts: readonly LongForecast[]
+  /** 気温の予報地点。聞かれた市町村の中にあればnull。 */
+  shortForecastPoint: string | null
+  longForecastPoint: string | null
   overview: string | null
 }
 

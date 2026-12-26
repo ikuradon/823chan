@@ -1,0 +1,74 @@
+export interface ForecastRequest {
+  /** 時の言葉を除いた地名。なければ空文字。 */
+  place: string
+  /** 今日からの日数。1日だけを聞かれたと分かるときに限る。 */
+  day: number | undefined
+}
+
+const DAYS: Readonly<Record<string, number>> = {
+  今日: 0,
+  本日: 0,
+  今朝: 0,
+  今夜: 0,
+  今晩: 0,
+  明日: 1,
+  あした: 1,
+  明朝: 1,
+  明晩: 1,
+  明後日: 2,
+  あさって: 2,
+}
+/** 地名の一部とは考えにくく、「明日東京」のように続けて書かれても除く言葉。 */
+const TIME =
+  '明後日|あさって|今日|本日|今朝|今夜|今晩|明日(?!香)|あした|明朝|明晩|[今来]?週末|[今来再]週|' +
+  '(?:\\d{1,2}[月/])?\\d{1,2}日(?!市)|\\d{1,2}/\\d{1,2}|[月火水木金土日]曜日?'
+/** 地名の一部にもなる（朝日、夜須）ので、「の」などで切れているときだけ除く言葉。 */
+const PART = '今|現在|あす|朝|昼|夕方|夜|晩|午前|午後|週間'
+const LEADING = new RegExp(`^(?:(${TIME})[のはも]?|(?:${PART})(?:[のはも]|$))`)
+const TRAILING = new RegExp(`(?:[のはも]?(${TIME})|(?:[のはも]|(?<=${TIME}))(?:${PART}))$`)
+
+/** 「明日の東京」「東京の明日の朝」から時の言葉を除く。 */
+function splitTime(phrase: string): { place: string; times: string[] } {
+  const times: string[] = []
+  let place = phrase
+  for (const pattern of [LEADING, TRAILING]) {
+    for (let match = pattern.exec(place); match !== null; match = pattern.exec(place)) {
+      if (match[1] !== undefined) times.push(match[1])
+      place = place.replace(pattern, '')
+    }
+  }
+  return { place, times }
+}
+
+/** 「<場所>の天気」の前の部分。`before` は空白の前の語、文の区切りより前は関係のない文とみなす。 */
+export function parseForecastPhrase(before: string, phrase: string): ForecastRequest {
+  const phrases = phrase.split(/[、。，．,!！?？「」『』（）()]/)
+  if (!/^(?:@|#|nostr:|https?:)/.test(before)) phrases.unshift(before)
+
+  let place = ''
+  const times: string[] = []
+  for (const part of phrases.reverse()) {
+    const split = splitTime(part)
+    if (place !== '' && split.place !== '') break
+    times.push(...split.times)
+    place ||= split.place
+  }
+  return { place, day: singleDay(times) }
+}
+
+/** commandの引数。空白で区切られた語のうち、時の言葉でないものをすべて地名とする。 */
+export function parseForecastArguments(text: string): ForecastRequest {
+  const words = text.split(/\s+/).map(splitTime)
+  return {
+    place: words
+      .map(({ place }) => place)
+      .filter((place) => place !== '')
+      .join(' '),
+    day: singleDay(words.flatMap(({ times }) => times)),
+  }
+}
+
+function singleDay(times: readonly string[]): number | undefined {
+  const [day, ...others] = new Set(times.map((time) => DAYS[time]))
+  return others.length === 0 ? day : undefined
+}

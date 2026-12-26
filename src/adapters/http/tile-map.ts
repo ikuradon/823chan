@@ -10,6 +10,8 @@ export interface TileLayer {
   zoom?: number
   /** 欠けた画像を出すと誤解を招くlayer。1枚でも取れなければ失敗にする。 */
   required?: boolean
+  /** 1が不透明。下の地図の文字を読めるようにする。 */
+  opacity?: number
 }
 
 const TILE_SIZE = 256
@@ -32,7 +34,9 @@ export class TileMap {
   async render(
     [longitude, latitude]: readonly [number, number],
     zoom: number,
-    layers: readonly TileLayer[]
+    layers: readonly TileLayer[],
+    /** 右下に載せる出典のSVG。 */
+    credit: string
   ): Promise<Buffer> {
     const latitudeRadians = (latitude * Math.PI) / 180
     const worldSize = TILE_SIZE * 2 ** zoom
@@ -52,6 +56,7 @@ export class TileMap {
             .replace('{x}', `${x}`)
             .replace('{y}', `${y}`),
           required: layer.required === true,
+          opacity: layer.opacity ?? 1,
           size,
           left: Math.round(x * size - left),
           top: Math.round(y * size - top),
@@ -62,13 +67,16 @@ export class TileMap {
     const images: { input: Buffer; left: number; top: number }[] = []
     const queue = placements.entries()
     const work = async () => {
-      for (const [index, { url, required, size, left, top }] of queue) {
+      for (const [index, { url, required, opacity, size, left, top }] of queue) {
         const tile = await this.fetchTile(url).catch((error: unknown) => {
           if (required) throw new Error(`地図tileを取得できませんでした: ${url}`, { cause: error })
           return null
         })
         if (tile !== null) {
-          const input = size === TILE_SIZE ? tile : await sharp(tile).resize(size, size).toBuffer()
+          const image = sharp(tile)
+          if (size !== TILE_SIZE) image.resize(size, size)
+          if (opacity < 1) image.ensureAlpha().linear([1, 1, 1, opacity], [0, 0, 0, 0])
+          const input = size === TILE_SIZE && opacity === 1 ? tile : await image.png().toBuffer()
           images[index] = { input, left, top }
         }
       }
@@ -83,7 +91,10 @@ export class TileMap {
         background: { r: 0, g: 0, b: 0, alpha: 0 },
       },
     })
-      .composite(images.filter((image) => image !== undefined))
+      .composite([
+        ...images.filter((image) => image !== undefined),
+        { input: Buffer.from(credit), gravity: 'southeast' },
+      ])
       .webp()
       .toBuffer()
   }

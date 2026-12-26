@@ -131,6 +131,8 @@ describe('feature pure functions', () => {
           weatherCode: 100,
         },
       ],
+      shortForecastPoint: null,
+      longForecastPoint: null,
       overview: '概況です',
     })
 
