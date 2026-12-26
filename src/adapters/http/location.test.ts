@@ -58,11 +58,11 @@ describe('GsiLocationProvider', () => {
         properties: { title },
       }))
     const { locations } = provider({
-      栄: list('北海道江別市栄町', '千葉県印旛郡栄町', '愛知県名古屋市栄', '神奈川県横浜市栄区'),
+      緑: list('北海道江別市緑町', '千葉県印旛郡緑町', '愛知県名古屋市緑', '神奈川県横浜市緑区'),
       朝日: list('北海道士別市朝日町', '山形県西村山郡朝日町'),
       美里町: list('北海道北見市美里町', '宮城県遠田郡美里町'),
     })
-    assert.equal((await locations.find('栄'))?.title, '神奈川県横浜市栄区')
+    assert.equal((await locations.find('緑'))?.title, '神奈川県横浜市緑区')
     assert.equal((await locations.find('朝日'))?.title, '山形県西村山郡朝日町')
     assert.equal((await locations.find('美里町'))?.title, '宮城県遠田郡美里町')
   })
@@ -73,5 +73,22 @@ describe('GsiLocationProvider', () => {
     await assert.rejects(locations.find('大阪'), /形式が不正/)
     responses.大阪 = recorded.大阪
     assert.equal((await locations.find('大阪'))?.title, '大阪府大阪市')
+  })
+
+  it('市を確かめる検索に失敗しても見つかっている区で答え、その答えは残さない', async () => {
+    const responses: Record<string, unknown> = { ...recorded, 渋谷市: 'error', 佐渡市: 'error' }
+    const { locations, queries } = provider(responses)
+    assert.equal((await locations.find('渋谷'))?.title, '東京都渋谷区')
+    await locations.find('渋谷')
+    assert.equal(queries.filter((query) => query === '渋谷市').length, 2)
+    // 先頭の結果しかなければ、別の場所を答えるより失敗にする
+    await assert.rejects(locations.find('佐渡'), /形式が不正/)
+  })
+
+  it('検索では別の場所になる、よく知られた地名を選ぶ', async () => {
+    const { locations, queries } = provider()
+    assert.equal((await locations.find('銀座'))?.title, '東京都中央区銀座')
+    assert.equal((await locations.find('伊達'))?.title, '福島県伊達市')
+    assert.deepEqual(queries, [])
   })
 })

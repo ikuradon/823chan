@@ -25,4 +25,8 @@ export class TimedCache<T> {
     })
     return value
   }
+
+  delete(key: string): void {
+    this.entries.delete(key)
+  }
 }
