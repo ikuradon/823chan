@@ -1,30 +1,94 @@
 import type { AxiosInstance } from 'axios'
 
+import { TimedCache } from '@/adapters/http/timed-cache.js'
 import type { LocationProvider, LocationResult } from '@/ports/external-services.js'
 
+interface Candidate extends LocationResult {
+  /** 施設や自然地名ではなく、都道府県から始まる住所。 */
+  isAddress: boolean
+}
+
+const DAY = 24 * 60 * 60_000
+const PREFECTURES = (
+  '北海道 青森県 岩手県 宮城県 秋田県 山形県 福島県 茨城県 栃木県 群馬県 埼玉県 千葉県 東京都 神奈川県 ' +
+  '新潟県 富山県 石川県 福井県 山梨県 長野県 岐阜県 静岡県 愛知県 三重県 滋賀県 京都府 大阪府 兵庫県 ' +
+  '奈良県 和歌山県 鳥取県 島根県 岡山県 広島県 山口県 徳島県 香川県 愛媛県 高知県 福岡県 佐賀県 長崎県 ' +
+  '熊本県 大分県 宮崎県 鹿児島県 沖縄県'
+).split(' ')
+
+/**
+ * 国土地理院の住所検索。結果は関連度順ではなく（住所は都道府県code順）、
+ * 先頭を使うと「大阪」が福島県二本松市になるので、名前の合う自治体を先に選ぶ。
+ */
 export class GsiLocationProvider implements LocationProvider {
-  constructor(private readonly http: AxiosInstance) {}
+  private readonly places: TimedCache<LocationResult | null>
+
+  constructor(
+    private readonly http: AxiosInstance,
+    now?: () => number
+  ) {
+    this.places = new TimedCache(500, now)
+  }
 
   async find(query: string): Promise<LocationResult | null> {
-    if (query.length === 0) {
-      return null
+    const name = query.trim()
+    if (name.length === 0) return null
+    return this.places.get(name, DAY, async () => {
+      const chosen = await this.choose(name)
+      return chosen && { title: chosen.title, coordinates: chosen.coordinates }
+    })
+  }
+
+  /** 「福島」は福島市、同名の市がない「東京」「石川」は都県、「渋谷」「軽井沢」は区・町にする。 */
+  private async choose(name: string): Promise<Candidate | null> {
+    const candidates = await this.search(name)
+    const listed =
+      candidates.find(({ title, isAddress }) => isAddress && title === name) ??
+      findMunicipality(candidates, `${name}市`) ??
+      (/[市区町村]$/.test(name) ? findMunicipality(candidates, name) : undefined)
+    if (listed !== undefined) return listed
+
+    const prefecture = PREFECTURES.find((title) => title.slice(0, -1) === name)
+    if (prefecture !== undefined) {
+      const found = (await this.search(prefecture)).find(({ title }) => title === prefecture)
+      if (found !== undefined) return found
     }
 
+    const first = candidates[0]
+    return (
+      // 「佐渡」の検索結果には佐渡市が入らない
+      findMunicipality(await this.search(`${name}市`), `${name}市`) ??
+      findMunicipality(candidates, `${name}区`) ??
+      findMunicipality(candidates, `${name}町`) ??
+      findMunicipality(candidates, `${name}村`) ??
+      // 「東京駅」の先頭は「北海道札幌市東区」のように、名前を含まないことがある
+      (first?.title.includes(name) === false
+        ? candidates.find(({ title }) => title === name)
+        : undefined) ??
+      first ??
+      null
+    )
+  }
+
+  private async search(query: string): Promise<Candidate[]> {
     const response = await this.http.get<unknown>(
       'https://msearch.gsi.go.jp/address-search/AddressSearch',
-      {
-        params: { q: query },
-      }
+      { params: { q: query } }
     )
-    if (!Array.isArray(response.data) || response.data.length === 0) {
-      return null
-    }
-
-    return parseLocation(response.data[0])
+    return Array.isArray(response.data) ? response.data.map(parseCandidate) : []
   }
 }
 
-function parseLocation(value: unknown): LocationResult {
+/** 住所のうち、都道府県（と郡や政令市）のすぐ下が `name` のもの。 */
+function findMunicipality(candidates: readonly Candidate[], name: string): Candidate | undefined {
+  return candidates.find(({ title, isAddress }) => {
+    const prefecture = PREFECTURES.find((prefix) => title.startsWith(prefix))
+    if (!isAddress || prefecture === undefined || !title.endsWith(name)) return false
+    return /^(?:.+[郡市])?$/.test(title.slice(prefecture.length, -name.length))
+  })
+}
+
+function parseCandidate(value: unknown): Candidate {
   if (!isRecord(value) || !isRecord(value.properties) || !isRecord(value.geometry)) {
     throw new Error('location API responseの形式が不正です')
   }
@@ -43,6 +107,7 @@ function parseLocation(value: unknown): LocationResult {
   return {
     title: value.properties.title,
     coordinates: [coordinates[0], coordinates[1]],
+    isAddress: value.properties.dataSource === undefined,
   }
 }
 
