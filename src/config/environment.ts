@@ -10,9 +10,7 @@ export const CONFIG_ENV_KEYS = [
   'MEMORY_FILE',
   'STATE_DB_FILE',
   'STRFRY_EXEC_PATH',
-  'CHEVERETO_BASE_URL',
-  'CHEVERETO_API_KEY',
-  'CHEVERETO_ALBUM_ID',
+  'BLOSSOM_SERVER_URL',
   'HEALTHCHECK_URL',
   'REDIS_URL',
   'SENTRY_URL',
@@ -22,6 +20,9 @@ export const CONFIG_ENV_KEYS = [
 /** 以前のMeilisearch検索の設定。今は使わないので、残っていれば起動時に知らせる。 */
 const LEGACY_SEARCH_ENV_KEYS = ['MEILISEARCH_HOST', 'MEILISEARCH_API_KEY', 'MEILISEARCH_INDEX']
 
+/** 以前のChevereto image hostの設定。同じく起動時に知らせる。 */
+const LEGACY_IMAGE_HOST_ENV_KEYS = ['CHEVERETO_BASE_URL', 'CHEVERETO_API_KEY', 'CHEVERETO_ALBUM_ID']
+
 export interface AppConfig {
   relayUrl: string
   privateKeyHex: string
@@ -29,11 +30,8 @@ export interface AppConfig {
   memoryFile: string
   stateDbFile: string
   strfryExecutable: string
-  imageHost: {
-    baseUrl: string
-    apiKey: string
-    albumId: string
-  }
+  /** 画像を置くBlossom serverのURL。uploadはbotの鍵で署名する。 */
+  blossomServerUrl: string
   healthcheckUrl?: string
   redisUrl?: string
   sentryDsn?: string
@@ -41,6 +39,8 @@ export interface AppConfig {
   searchApiUrl: string
   /** 設定されたままの旧Meilisearch用env key。 */
   legacySearchEnvKeys: readonly string[]
+  /** 設定されたままの旧Chevereto用env key。 */
+  legacyImageHostEnvKeys: readonly string[]
   timezone: string
 }
 
@@ -57,11 +57,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     memoryFile: pathOrDefault(env.MEMORY_FILE, './memory.json'),
     stateDbFile: parseStateDbFile(pathOrDefault(env.STATE_DB_FILE, './memory.sqlite')),
     strfryExecutable: env.STRFRY_EXEC_PATH ?? '/app/strfry',
-    imageHost: {
-      baseUrl: parseOptionalUrl(env.CHEVERETO_BASE_URL, 'CHEVERETO_BASE_URL'),
-      apiKey: env.CHEVERETO_API_KEY ?? '',
-      albumId: env.CHEVERETO_ALBUM_ID ?? '',
-    },
+    blossomServerUrl: parseUrl(
+      optionalString(env.BLOSSOM_SERVER_URL) ?? 'https://yabu.me',
+      'BLOSSOM_SERVER_URL',
+      ['http:', 'https:']
+    ),
     healthcheckUrl: optionalUrl(env.HEALTHCHECK_URL, 'HEALTHCHECK_URL'),
     redisUrl: optionalUrl(env.REDIS_URL, 'REDIS_URL', ['redis:', 'rediss:']),
     sentryDsn: optionalUrl(env.SENTRY_URL, 'SENTRY_URL'),
@@ -71,6 +71,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       ['http:', 'https:']
     ),
     legacySearchEnvKeys: LEGACY_SEARCH_ENV_KEYS.filter(
+      (key) => optionalString(env[key]) !== undefined
+    ),
+    legacyImageHostEnvKeys: LEGACY_IMAGE_HOST_ENV_KEYS.filter(
       (key) => optionalString(env[key]) !== undefined
     ),
     timezone: env.TZ ?? 'Asia/Tokyo',
@@ -83,6 +86,11 @@ export function configWarnings(config: AppConfig): string[] {
   if (config.legacySearchEnvKeys.length > 0) {
     warnings.push(
       `${config.legacySearchEnvKeys.join('、')} は使われなくなりました。note検索は SEARCH_API_URL（${config.searchApiUrl}）へ問い合わせます`
+    )
+  }
+  if (config.legacyImageHostEnvKeys.length > 0) {
+    warnings.push(
+      `${config.legacyImageHostEnvKeys.join('、')} は使われなくなりました。画像は BLOSSOM_SERVER_URL（${config.blossomServerUrl}）へuploadします`
     )
   }
   return warnings
@@ -107,11 +115,6 @@ function optionalUrl(
 ): string | undefined {
   const normalized = optionalString(value)
   return normalized === undefined ? undefined : parseUrl(normalized, name, protocols)
-}
-
-function parseOptionalUrl(value: string | undefined, name: string): string {
-  const normalized = optionalString(value)
-  return normalized === undefined ? '' : parseUrl(normalized, name)
 }
 
 function parseUrl(value: string, name: string, protocols?: readonly string[]): string {

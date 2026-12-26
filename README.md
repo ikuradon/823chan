@@ -12,7 +12,7 @@ Nostr relay上で応答、天気、リマインダ、通貨換算、relay統計�
 
 - Redis: passport、push通知設定
 - [search.yabu.me](https://search.yabu.me/)（Argus）: note検索
-- Chevereto互換image host: ひまわり・雨雲画像
+- [Blossom](https://github.com/hzrd149/blossom) server（既定は `https://yabu.me`）: ひまわり・雨雲画像
 - Sentry: error収集
 
 ## Setup
@@ -27,26 +27,28 @@ cp sample.env .env
 
 主なenvironment variable:
 
-| Key                | 用途                   | 必須条件                            |
-| ------------------ | ---------------------- | ----------------------------------- |
-| `PRIVATE_KEY_HEX`  | BotのNostr秘密鍵       | 常に必須                            |
-| `RELAY_URL`        | 接続先relay            | 未指定時は `wss://yabu.me`          |
-| `ADMIN_HEX`        | rebootを許可する公開鍵 | rebootを使う場合                    |
-| `STATE_DB_FILE`    | state保存先（SQLite）  | 未指定時は `./memory.sqlite`        |
-| `MEMORY_FILE`      | 旧JSON state（取込元） | 未指定時は `./memory.json`          |
-| `STRFRY_EXEC_PATH` | strfry executable      | relay統計を使う場合                 |
-| `REDIS_URL`        | Redis接続先            | passport／push設定を使う場合        |
-| `SEARCH_API_URL`   | note検索のservice      | 未指定時は `https://search.yabu.me` |
-| `CHEVERETO_*`      | image host             | 衛星・雨雲画像を使う場合            |
-| `HEALTHCHECK_URL`  | 定期healthcheck先      | 任意                                |
-| `SENTRY_URL`       | Sentry DSN             | 任意                                |
-| `TZ`               | timezoneとcron基準     | 未指定時は `Asia/Tokyo`             |
+| Key                  | 用途                   | 必須条件                            |
+| -------------------- | ---------------------- | ----------------------------------- |
+| `PRIVATE_KEY_HEX`    | BotのNostr秘密鍵       | 常に必須                            |
+| `RELAY_URL`          | 接続先relay            | 未指定時は `wss://yabu.me`          |
+| `ADMIN_HEX`          | rebootを許可する公開鍵 | rebootを使う場合                    |
+| `STATE_DB_FILE`      | state保存先（SQLite）  | 未指定時は `./memory.sqlite`        |
+| `MEMORY_FILE`        | 旧JSON state（取込元） | 未指定時は `./memory.json`          |
+| `STRFRY_EXEC_PATH`   | strfry executable      | relay統計を使う場合                 |
+| `REDIS_URL`          | Redis接続先            | passport／push設定を使う場合        |
+| `SEARCH_API_URL`     | note検索のservice      | 未指定時は `https://search.yabu.me` |
+| `BLOSSOM_SERVER_URL` | 画像を置くserver       | 未指定時は `https://yabu.me`        |
+| `HEALTHCHECK_URL`    | 定期healthcheck先      | 任意                                |
+| `SENTRY_URL`         | Sentry DSN             | 任意                                |
+| `TZ`                 | timezoneとcron基準     | 未指定時は `Asia/Tokyo`             |
 
 全項目は [sample.env](./sample.env) を参照してください。
 
 note検索（`search` command）は `SEARCH_API_URL` の `POST /api/search` に `kind:1 (<キーワード>)` を送ります。公開serviceなのでAPI keyは要りません。空白で区切った語はANDで探し（以前のMeilisearchのようなphrase一致ではありません）、`OR` や `-語` も使えます。
 以前のMeilisearch用の `MEILISEARCH_HOST`／`MEILISEARCH_API_KEY`／`MEILISEARCH_INDEX` は使われません。`.env` に残っていると起動時に `[config] ... は使われなくなりました` と出るので、削除してください。
 検索serviceのrate limitは送信元IPごとなので、botは同時に2件、1分に10件までしか送らず、429を受けたら `Retry-After` の間は問い合わせません。よく使われる語だけの検索（422 `query_too_expensive`）、429、接続できない場合は、それぞれ理由を返信します。
+ひまわり・雨雲画像は `BLOSSOM_SERVER_URL` へBlossom（BUD-02 `PUT /upload`）で送ります。認可tokenは `PRIVATE_KEY_HEX` の鍵で署名するので、serverがbotの公開鍵からのuploadを受け付ける必要があります。
+以前のChevereto用の `CHEVERETO_BASE_URL`／`CHEVERETO_API_KEY`／`CHEVERETO_ALBUM_ID` も使われません。残っていると同じように起動時に知らせるので、削除してください。
 `STATE_DB_FILE` と `MEMORY_FILE` は空（空白のみを含む）にすると既定値を使います。値は前後の空白も含めて書いたとおりのpathとして扱います。`STATE_DB_FILE` に `:memory:` や `file:` URIは指定できません（再起動でstateが消えるため）。
 
 ### stateの保存とJSONからの移行

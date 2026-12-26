@@ -1,7 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import type { Event, EventTemplate } from 'nostr-tools/core'
 import { finalizeEvent } from 'nostr-tools/pure'
 
 import type { Clock } from '@/core/clock.js'
+
+/** Blossomのtokenの有効秒数。uploadのtimeoutとserverとの時計のずれを含めて足りる長さ。 */
+const BLOSSOM_TOKEN_LIFETIME_SECONDS = 300
 
 export class EventFactory {
   constructor(
@@ -54,6 +58,24 @@ export class EventFactory {
         ['p', targetEvent.pubkey],
       ],
       created_at: this.clock.unixTime() + 1,
+    })
+  }
+
+  /** Blossomの認可token（BUD-11）。relayへは送らない。 */
+  blossomUpload(content: string, sha256: string, serverDomain: string): Event {
+    const now = this.clock.unixTime()
+    return this.finalize({
+      kind: 24242,
+      content,
+      tags: [
+        ['t', 'upload'],
+        ['x', sha256],
+        ['expiration', String(now + BLOSSOM_TOKEN_LIFETIME_SECONDS)],
+        ['server', serverDomain],
+        // 同じ画像を同じ秒に送ってもevent idを変える（使用済みのtokenはserverに拒否される）
+        ['nonce', randomUUID()],
+      ],
+      created_at: now,
     })
   }
 

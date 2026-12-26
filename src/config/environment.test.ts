@@ -12,6 +12,7 @@ describe('loadConfig', () => {
 
     assert.equal(config.relayUrl, 'wss://yabu.me')
     assert.equal(config.searchApiUrl, 'https://search.yabu.me')
+    assert.equal(config.blossomServerUrl, 'https://yabu.me')
     assert.equal(config.redisUrl, undefined)
     assert.equal(config.timezone, 'Asia/Tokyo')
   })
@@ -79,6 +80,34 @@ describe('loadConfig', () => {
 
     const legacy = loadConfig({ PRIVATE_KEY_HEX: privateKeyHex, MEILISEARCH_API_KEY: 'key' })
     assert.match(configWarnings(legacy).join('\n'), /MEILISEARCH_API_KEY は使われなくなりました/)
+  })
+
+  it('Blossom serverのURLを検証し、旧CHEVERETO_*が残っていれば起動時の警告に出す', () => {
+    const current = loadConfig({
+      PRIVATE_KEY_HEX: privateKeyHex,
+      BLOSSOM_SERVER_URL: 'http://localhost:3000/',
+      CHEVERETO_BASE_URL: ' ',
+    })
+    assert.equal(current.blossomServerUrl, 'http://localhost:3000')
+    assert.deepEqual(configWarnings(current), [])
+
+    const empty = loadConfig({ PRIVATE_KEY_HEX: privateKeyHex, BLOSSOM_SERVER_URL: ' ' })
+    assert.equal(empty.blossomServerUrl, 'https://yabu.me')
+    for (const value of ['wss://yabu.me', 'yabu.me']) {
+      assert.throws(
+        () => loadConfig({ PRIVATE_KEY_HEX: privateKeyHex, BLOSSOM_SERVER_URL: value }),
+        /BLOSSOM_SERVER_URL/
+      )
+    }
+
+    const legacy = loadConfig({
+      PRIVATE_KEY_HEX: privateKeyHex,
+      CHEVERETO_BASE_URL: 'not a url',
+      CHEVERETO_API_KEY: 'old-secret',
+    })
+    const warnings = configWarnings(legacy).join('\n')
+    assert.match(warnings, /CHEVERETO_BASE_URL、CHEVERETO_API_KEY は使われなくなりました/)
+    assert.doesNotMatch(warnings, /old-secret/)
   })
 
   it('sample.envに全config keyが記載されている', () => {
