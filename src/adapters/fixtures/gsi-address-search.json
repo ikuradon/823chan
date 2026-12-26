@@ -1,0 +1,937 @@
+{
+  "東京": [
+    {
+      "geometry": {
+        "coordinates": [141.363617, 43.076111],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "北海道札幌市東区"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [142.432129, 43.681801],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "北海道東神楽町東"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [137.9654639, 36.69004444],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "20201",
+        "title": "東京",
+        "dataSource": "5"
+      }
+    }
+  ],
+  "東京都": [
+    {
+      "geometry": {
+        "coordinates": [139.691727, 35.689503],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "東京都"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.69176716, 35.68899118],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "13104",
+        "title": "東京都庁内郵便局",
+        "dataSource": "3"
+      }
+    }
+  ],
+  "大阪": [
+    {
+      "geometry": {
+        "coordinates": [140.366119, 37.582809],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "福島県二本松市大坂"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.034744, 35.240906],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "千葉県君津市大坂"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [135.502228, 34.69389],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "大阪府大阪市"
+      }
+    }
+  ],
+  "福島": [
+    {
+      "geometry": {
+        "coordinates": [141.036621, 42.824589],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "北海道喜茂別町福島"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.251419, 41.483864],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "北海道松前郡福島町"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.245895, 41.482704],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "北海道福島町福島"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.251419, 41.483864],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "北海道福島"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [143.642899, 44.173786],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "北海道湧別町福島"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.953751, 40.937271],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "青森県平内町大字福島"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.566895, 40.679981],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "青森県藤崎町福島"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.942368, 38.797916],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "山形県庄内町福島"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.474747, 37.76083],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "福島県福島市"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.294189, 36.274803],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "茨城県笠間市福島"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.591873, 35.93507],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "茨城県潮来市福島"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [138.926147, 36.253304],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "群馬県甘楽町福島"
+      }
+    }
+  ],
+  "石川": [
+    {
+      "geometry": {
+        "coordinates": [140.534744, 40.546299],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "青森県弘前市石川"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.606689, 37.669933],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "福島県川俣町石川"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.446716, 37.157085],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "福島県石川郡石川町"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.270782, 36.015659],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "茨城県阿見町石川"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.427917, 36.392147],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "茨城県水戸市石川"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.297623, 36.141102],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "茨城県石岡市石川"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.229553, 35.697941],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "千葉県佐倉市石川"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.178772, 35.392185],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "千葉県市原市石川"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.452927, 35.379307],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "神奈川県藤沢市石川"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.046829, 37.66692],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "新潟県加茂市石川"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [138.335129, 37.162788],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "新潟県上越市石川"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [138.77623, 35.151466],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "静岡県沼津市石川"
+      }
+    }
+  ],
+  "石川県": [
+    {
+      "geometry": {
+        "coordinates": [136.625671, 36.594604],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "石川県"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [136.59925178, 36.49860717],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "17212",
+        "title": "軽費老人ホーム「石川県百々鶴荘」",
+        "dataSource": "3"
+      }
+    }
+  ],
+  "川崎": [
+    {
+      "geometry": {
+        "coordinates": [140.767303, 42.678802],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "北海道真狩村川崎"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [141.164291, 39.857925],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "岩手県盛岡市川崎"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.643158, 38.177757],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "宮城県柴田郡川崎町"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.643158, 38.177757],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "宮城県川崎"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.703033, 35.530865],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "神奈川県川崎市"
+      }
+    }
+  ],
+  "渋谷": [
+    {
+      "geometry": {
+        "coordinates": [140.126053, 37.59515],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "福島県猪苗代町渋谷"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.301636, 35.466694],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "千葉県茂原市渋谷"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.697723, 35.66367],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "東京都渋谷区"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.704285, 35.661812],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "東京都渋谷区渋谷"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.466019, 35.438457],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "神奈川県大和市渋谷"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [137.041443, 36.81168],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "富山県高岡市渋谷"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [135.439423, 34.824951],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "大阪府池田市渋谷"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [135.24028, 35.069973],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "兵庫県丹波篠山市渋谷"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [137.034472030075, 36.8085861427816],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "16202",
+        "title": "渋谷",
+        "dataSource": "5"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [135.240275381617, 35.0699737963731],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "28221",
+        "title": "渋谷",
+        "dataSource": "5"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [141.4563722, 39.07684444],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "3209",
+        "title": "渋谷",
+        "dataSource": "5"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [141.6870222, 40.44037778],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "3507",
+        "title": "渋谷",
+        "dataSource": "5"
+      }
+    }
+  ],
+  "佐渡": [
+    {
+      "geometry": {
+        "coordinates": [140.218704, 38.801125],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "山形県鮭川村佐渡"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [138.951431, 37.660755],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "新潟県燕市佐渡"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [132.945892, 33.348637],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "高知県梼原町佐渡"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [132.945891733032, 33.3486383346281],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "39405",
+        "title": "佐渡",
+        "dataSource": "5"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.8819694, 38.07043889],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "4361",
+        "title": "佐渡",
+        "dataSource": "5"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.0649722, 39.850375],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "5211",
+        "title": "佐渡",
+        "dataSource": "5"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.2285278, 38.80341944],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "6366",
+        "title": "佐渡",
+        "dataSource": "5"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [138.951431205013, 37.6607540373319],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "15213",
+        "title": "佐渡",
+        "dataSource": "5"
+      }
+    }
+  ],
+  "佐渡市": [
+    {
+      "geometry": {
+        "coordinates": [138.368011, 38.018604],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "新潟県佐渡市"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [138.36801264, 38.01860397],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "15224",
+        "title": "佐渡市役所",
+        "dataSource": "3"
+      }
+    }
+  ],
+  "東京駅": [
+    {
+      "geometry": {
+        "coordinates": [141.363617, 43.076111],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "北海道札幌市東区"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [142.432129, 43.681801],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "北海道東神楽町東"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.766216620278, 35.6812588186111],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "13101",
+        "title": "東京駅",
+        "dataSource": "1"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.764786427778, 35.6777242777778],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "13101",
+        "title": "東京駅",
+        "dataSource": "1"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.762958844167, 35.6818280011111],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "13101",
+        "title": "東京駅",
+        "dataSource": "1"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.765382148889, 35.6835271108333],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "13101",
+        "title": "東京駅",
+        "dataSource": "1"
+      }
+    }
+  ],
+  "軽井沢": [
+    {
+      "geometry": {
+        "coordinates": [140.654343, 40.228016],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "秋田県大館市軽井沢"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.267166, 39.206673],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "秋田県羽後町軽井沢"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.278915, 38.162762],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "山形県上山市軽井沢"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.748932, 37.477051],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "福島県柳津町軽井沢"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [140.018417, 35.790745],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "千葉県鎌ケ谷市軽井沢"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [138.936386, 37.433311],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "新潟県長岡市軽井沢"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [138.596954, 36.348331],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "長野県軽井沢"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [138.504654, 36.057472],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "長野県南相木村軽井沢"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [138.596954, 36.348331],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "長野県北佐久郡軽井沢町"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [138.630157, 36.350819],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "長野県軽井沢町軽井沢"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [139.020676, 35.117241],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "静岡県函南町軽井沢"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [141.050369961147, 40.0900097997949],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "3214",
+        "title": "軽井沢",
+        "dataSource": "4"
+      }
+    }
+  ],
+  "府中市": [
+    {
+      "geometry": {
+        "coordinates": [139.477585, 35.669403],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "東京都府中市"
+      }
+    },
+    {
+      "geometry": {
+        "coordinates": [133.236389, 34.568333],
+        "type": "Point"
+      },
+      "type": "Feature",
+      "properties": {
+        "addressCode": "",
+        "title": "広島県府中市"
+      }
+    }
+  ]
+}

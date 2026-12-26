@@ -7,7 +7,7 @@ const forbiddenFeatureImports = [
   'axios',
   'ioredis',
   'meilisearch',
-  'staticmaps',
+  'sharp',
   'node:fs',
   'node:child_process',
   'nostr-tools/relay',
@@ -28,7 +28,7 @@ describe('architecture boundaries', () => {
       const source = readFileSync(file, 'utf8')
       assert.doesNotMatch(
         source,
-        /from ['"](axios|ioredis|meilisearch|staticmaps|node:fs|node:child_process|nostr-tools\/relay)/,
+        /from ['"](axios|ioredis|meilisearch|sharp|node:fs|node:child_process|nostr-tools\/relay)/,
         file
       )
     }

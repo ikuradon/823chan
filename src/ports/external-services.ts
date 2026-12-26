@@ -55,7 +55,7 @@ export interface ForecastReport {
   locationTitle: string
   shortForecasts: readonly ShortForecast[]
   longForecasts: readonly LongForecast[]
-  overview: string
+  overview: string | null
 }
 
 export interface HimawariTarget {
