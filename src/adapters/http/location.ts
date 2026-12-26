@@ -39,7 +39,7 @@ export class GsiLocationProvider implements LocationProvider {
     })
   }
 
-  /** 「福島」は福島市、同名の市がない「東京」「石川」は都県、「渋谷」「軽井沢」は区・町にする。 */
+  /** 「福島」は福島市、検索結果に同名の市がない「東京」「佐賀」は都県、「渋谷」「軽井沢」は区・町にする。 */
   private async choose(name: string): Promise<Candidate | null> {
     const candidates = await this.search(name)
     const listed =
@@ -75,16 +75,20 @@ export class GsiLocationProvider implements LocationProvider {
       'https://msearch.gsi.go.jp/address-search/AddressSearch',
       { params: { q: query } }
     )
-    return Array.isArray(response.data) ? response.data.map(parseCandidate) : []
+    if (!Array.isArray(response.data)) {
+      throw new Error('location API responseの形式が不正です')
+    }
+    return response.data.map(parseCandidate)
   }
 }
 
-/** 住所のうち、都道府県（と郡や政令市）のすぐ下が `name` のもの。 */
+/** 住所のうち、都道府県（区は政令市、町村は郡）のすぐ下が `name` のもの。「江別市栄町」は町ではない。 */
 function findMunicipality(candidates: readonly Candidate[], name: string): Candidate | undefined {
+  const parent = name.endsWith('区') ? /^(?:.+市)?$/ : /^(?:.+郡)?$/
   return candidates.find(({ title, isAddress }) => {
     const prefecture = PREFECTURES.find((prefix) => title.startsWith(prefix))
     if (!isAddress || prefecture === undefined || !title.endsWith(name)) return false
-    return /^(?:.+[郡市])?$/.test(title.slice(prefecture.length, -name.length))
+    return parent.test(title.slice(prefecture.length, -name.length))
   })
 }
 

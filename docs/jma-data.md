@@ -35,7 +35,11 @@ URLは特に書かない限り `https://www.jma.go.jp/bosai/` からの相対で
 
 - 分割された市町村は末尾が `00` ではない（仙台市東部・西部、北見市北見・常呂など89件）。
   `市区町村code + '00'` で探すと見つからない
-- 政令指定都市の区は載っていない。市のcodeを使う
+- 政令指定都市は、区ごとに載っている市（神戸市・広島市など）と、市としてだけ載っている市
+  （仙台市・横浜市など）がある。区がなければ市のcodeを使う
+- 分割の境界は町名で決まる【公式】。一次細分区域まで変わる14市町村は、町名の表をcodeに持っている。
+  仙台市青葉区の宮城総合支所と大津市北部の支所の町名は、市の資料から補った。
+  豊田市東部は支所名の付く町（足助町・稲武町など）だけで、ほかの町は西部になる
 - 北海道・沖縄県は1つの道県が複数の `offices` に分かれる。鹿児島県の奄美地方も別。
   小笠原諸島は東京都の `class10s` の1つ（`130040`）
 - 十勝（`014030`）と奄美（`460040`）には予報も概況もfileがなく404になる。
@@ -127,7 +131,7 @@ URLは特に書かない限り `https://www.jma.go.jp/bosai/` からの相対で
 
 `https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lon=<経度>&lat=<緯度>`
 
-- `{"results":{"muniCd":"01101","lv01Nm":"…"}}`。政令指定都市では区のcode
+- `{"results":{"muniCd":"01101","lv01Nm":"…"}}`。政令指定都市では区のcode。`lv01Nm` は町名で、ないときは `−`
 - 海上など市区町村のない所では `{}`
 
 ## 利用条件
@@ -140,6 +144,7 @@ URLは特に書かない限り `https://www.jma.go.jp/bosai/` からの相対で
 - 天気予報: https://www.jma.go.jp/jma/kishou/know/kurashi/yoho.html
 - 週間天気予報: https://www.jma.go.jp/jma/kishou/know/kurashi/shukan.html
 - 高解像度降水ナウキャスト: https://www.jma.go.jp/jma/kishou/know/kurashi/highres_nowcast.html
+- 分割された市町村の一覧: https://www.jma.go.jp/jma/kishou/know/yougo_hp/shichoson_ichiran.html
 - 発表区域: https://www.jma.go.jp/jma/kishou/know/saibun/index.html
 - 気象庁ホームページの利用規約: https://www.jma.go.jp/jma/kishou/info/coment.html
 - 地理院tile一覧: https://maps.gsi.go.jp/development/ichiran.html

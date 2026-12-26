@@ -96,7 +96,10 @@ export class TileMap {
         if (isAxiosError(error) && (error.response?.status ?? 500) < 500) throw error
         return load()
       })
-      return Buffer.from(response.data)
+      const tile = Buffer.from(response.data)
+      // 200で返る障害時のHTMLなどをcacheしない
+      await sharp(tile).metadata()
+      return tile
     })
   }
 }

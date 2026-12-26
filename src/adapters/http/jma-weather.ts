@@ -33,6 +33,35 @@ const IMAGE_LIFETIME = 10 * MINUTE
 /** 府県予報区のうち、予報と概況が隣の予報区のfileに入っているもの。 */
 const FORECAST_FILES: Readonly<Record<string, string>> = { '014030': '014100', '460040': '460100' }
 
+/**
+ * 分割された市町村のうち、中心部と一次細分区域（class10）の違う部分のclass20と、そこに入る町名。
+ * keyは逆geocoderの市区町村code。境界の出典は docs/jma-data.md。
+ */
+const SPLIT_PARTS: Readonly<Record<string, readonly [class20: string, towns: string]>> = {
+  '01208': ['0120802', '常呂'],
+  '01346': ['0134602', '熊石'],
+  '04101': [
+    '0410002',
+    '赤坂|愛子|芋沢|大倉|落合|上愛子|国見.丘|熊.根|栗生|郷六|作並|下愛子|高野原|中山台|中山吉成|錦.丘|ニッカ|新川|南吉成|みやぎ台|向田|吉成|臨済院',
+  ],
+  '04104': ['0410002', '秋保'],
+  '04105': ['0410002', ''],
+  '04213': ['0421302', '一迫|鶯沢|栗駒|花山'],
+  '04215': ['0421502', '岩出山|鳴子'],
+  '04421': ['0442102', '小野|学苑|宮床|もみじ.丘|吉岡|吉田'],
+  '07203': ['0720302', '湖南町'],
+  '07344': ['0734402', '田良尾|羽鳥|湯本'],
+  '20215': ['2021502', '奈良井|贄川|木曽平沢'],
+  '23211': ['2321102', '足助|稲武|旭|下山'],
+  '25201': [
+    '2520102',
+    '伊香立|山百合の丘|葛川|北小松|南小松|北比良|南比良|大物|荒川|木戸|八屋戸|南船路|和邇|栗原|小野|水明|湖青|朝日[一二]丁目',
+  ],
+  '29207': ['2920702', '大塔町'],
+  '42202': ['4220202', '宇久町'],
+  '42212': ['4221202', '江島|平島'],
+}
+
 /** timeSeriesの1要素。areaは並び順ではなくcodeで引く。 */
 interface Series {
   times: string[]
@@ -41,6 +70,7 @@ interface Series {
 
 export class JmaWeatherProvider implements WeatherProvider {
   private readonly documents: TimedCache<unknown>
+  private readonly municipalities: TimedCache<{ code: string; town: string | undefined } | null>
   private readonly imageUrls: TimedCache<string>
   private readonly tileMap: TileMap
 
@@ -53,6 +83,7 @@ export class JmaWeatherProvider implements WeatherProvider {
   ) {
     const now = () => clock.now().getTime()
     this.documents = new TimedCache(100, now)
+    this.municipalities = new TimedCache(500, now)
     this.imageUrls = new TimedCache(100, now)
     this.tileMap = new TileMap(http, now)
   }
@@ -64,7 +95,7 @@ export class JmaWeatherProvider implements WeatherProvider {
     }
     const [areas, municipality, pointTable, weekAreaTable, weekPointTable] = await Promise.all([
       this.getJson(`${JMA}/common/const/area.json`, AREA_LIFETIME),
-      this.getMunicipalityCode(place.coordinates),
+      this.getMunicipality(place.coordinates),
       this.getJson(`${JMA}/forecast/const/forecast_area.json`, AREA_LIFETIME),
       this.getJson(`${JMA}/forecast/const/week_area05.json`, AREA_LIFETIME),
       this.getJson(`${JMA}/forecast/const/week_area.json`, AREA_LIFETIME),
@@ -72,7 +103,7 @@ export class JmaWeatherProvider implements WeatherProvider {
     if (municipality === null) {
       return null
     }
-    const area = resolveForecastArea(areas, municipality, place.title)
+    const area = resolveForecastArea(areas, municipality.code, municipality.town ?? place.title)
     if (area === null) {
       return null
     }
@@ -168,22 +199,32 @@ export class JmaWeatherProvider implements WeatherProvider {
   }
 
   private getJson(url: string, lifetime: number): Promise<unknown> {
-    return this.documents.get(url, lifetime, async () => (await this.http.get<unknown>(url)).data)
+    return this.documents.get(url, lifetime, async () => {
+      const { data } = await this.http.get<unknown>(url)
+      // 200で返る障害時のHTMLなどをcacheしない
+      if (typeof data !== 'object' || data === null) {
+        throw new Error(`JSONではない応答です: ${url}`)
+      }
+      return data
+    })
   }
 
-  /** 全国地方公共団体code（5桁、政令市は区まで）。海上など市区町村のない所ではnull。 */
-  private async getMunicipalityCode([lon, lat]: readonly [number, number]): Promise<string | null> {
-    const data = await this.documents.get(`municipality ${lon},${lat}`, AREA_LIFETIME, async () => {
+  /** 全国地方公共団体code（5桁、政令市は区まで）と町名。海上など市区町村のない所ではnull。 */
+  private async getMunicipality([lon, lat]: readonly [number, number]): Promise<{
+    code: string
+    town: string | undefined
+  } | null> {
+    return this.municipalities.get(`${lon},${lat}`, AREA_LIFETIME, async () => {
       const response = await this.http.get<unknown>(
         'https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress',
         { params: { lon, lat } }
       )
-      return response.data
+      const { results } = expectRecord(response.data, 'reverse geocoder response')
+      if (!isRecord(results) || typeof results.muniCd !== 'string') return null
+      // 町名がなければ「−」が入っている
+      const town = stringOf(results.lv01Nm)
+      return { code: results.muniCd.padStart(5, '0'), town: town === '−' ? undefined : town }
     })
-    const { results } = expectRecord(data, 'reverse geocoder response')
-    return isRecord(results) && typeof results.muniCd === 'string'
-      ? results.muniCd.padStart(5, '0')
-      : null
   }
 
   /** 概況がなくても予報は返す。 */
@@ -205,26 +246,24 @@ export class JmaWeatherProvider implements WeatherProvider {
 function resolveForecastArea(
   areaTable: unknown,
   municipality: string,
-  title: string
+  town: string
 ): { class10: string; office: string } | null {
   const root = expectRecord(areaTable, 'area response')
   const class20s = expectRecord(root.class20s, 'class20s')
   const codes = Object.keys(class20s).sort()
 
-  let parts = codes.filter((code) => code.startsWith(municipality))
-  if (parts.length === 0 && municipality[2] === '1') {
-    // 政令市の区は載っていない。区codeの直前にある市codeを使う（14104 中区 → 14100 横浜市）
+  const [part, towns] = SPLIT_PARTS[municipality] ?? []
+  let code =
+    part !== undefined && new RegExp(`(?:^|[市区町村])(?:大字)?(?:${towns})`).test(town)
+      ? part
+      : codes.find((candidate) => candidate.startsWith(municipality))
+  if (code === undefined && municipality[2] === '1') {
+    // 区ごとに載っていない政令市は、区codeの直前にある市codeを使う（14104 中区 → 14100 横浜市）
     const city = codes.findLast(
-      (code) => code.startsWith(municipality.slice(0, 3)) && code < municipality
+      (candidate) => candidate.startsWith(municipality.slice(0, 3)) && candidate < municipality
     )
-    parts = codes.filter((code) => city !== undefined && code.startsWith(city.slice(0, 5)))
+    code = codes.find((candidate) => city !== undefined && candidate.startsWith(city.slice(0, 5)))
   }
-  // 分割された市町村（北見市北見／北見市常呂）は、地名に含まれる部分か、中心部である最初の部分
-  const code =
-    parts.slice(1).find((part) => {
-      const name = stringOf(expectRecord(class20s[part], part).name)?.replace(/^.+?[市町村]/, '')
-      return name !== undefined && name.length > 0 && title.includes(name)
-    }) ?? parts[0]
   if (code === undefined) {
     return null
   }

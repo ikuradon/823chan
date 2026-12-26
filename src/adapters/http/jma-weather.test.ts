@@ -38,6 +38,7 @@ function setup({ documents = {}, reverse, tile }: SetupOptions = {}) {
   const requests: string[] = []
   const uploads: Buffer[] = []
   const errors: string[] = []
+  const broken = new Set<string>()
   const all: Record<string, unknown> = { ...fixture.documents, ...documents }
   const http = {
     get: async (url: string, options?: { params?: { lon: number } }) => {
@@ -49,6 +50,7 @@ function setup({ documents = {}, reverse, tile }: SetupOptions = {}) {
         return { data: reverse ?? place?.reverse }
       }
       if (/\.(?:png|jpg)$/.test(url) && tile !== undefined) return { data: await tile(url) }
+      if (broken.has(url.replace(BOSAI, ''))) return { data: '<html>maintenance</html>' }
       const data = all[url.replace(BOSAI, '')]
       if (data === undefined) throw new Error(`404 ${url}`)
       return { data }
@@ -71,7 +73,7 @@ function setup({ documents = {}, reverse, tile }: SetupOptions = {}) {
     const report = await weather.getForecast(name)
     return report === null ? null : formatForecast(report)
   }
-  return { weather, answer, state, requests, uploads, errors }
+  return { weather, answer, state, requests, uploads, errors, broken }
 }
 
 describe('JmaWeatherProvider forecast', () => {
@@ -90,12 +92,57 @@ describe('JmaWeatherProvider forecast', () => {
     assert.equal(await evening.answer('東京都千代田区'), fixture.tokyoAnswers['17'])
   })
 
-  it('政令市の区は市の予報区にし、市町村のない所は知らない場所とする', async () => {
-    const ward = setup({ reverse: { results: { muniCd: '04105' } } })
-    assert.equal(await ward.answer('宮城県仙台市'), fixture.answers['宮城県仙台市'])
+  it('一次細分区域をまたぐ市町村は、町名で予報区を分ける', async () => {
+    const body = (name: string) => fixture.answers[name]?.split('\n').slice(1).join('\n')
+    const [east, west] = [body('宮城県仙台市'), body('宮城県白石市')]
+    const cases = [
+      ['04101', '国分町三丁目', east],
+      ['04101', '作並', west],
+      ['04102', '五輪一丁目', east],
+      ['04104', '長町南三丁目', east],
+      ['04104', '秋保町湯元', west],
+      ['04105', '泉中央二丁目', west],
+      ['04215', '古川七日町', east],
+      ['04215', '鳴子温泉', west],
+    ]
+    for (const [muniCd, lv01Nm, expected] of cases) {
+      const { answer } = setup({ reverse: { results: { muniCd, lv01Nm } } })
+      const text = await answer('宮城県仙台市')
+      assert.equal(text?.split('\n').slice(1).join('\n'), expected, `${muniCd} ${lv01Nm}`)
+    }
+  })
+
+  it('区が載っていない政令市は、直前のcodeの市の予報区にする', async () => {
+    const table = fixture.documents['common/const/area.json'] as Record<string, object>
+    const { answer } = setup({
+      reverse: { results: { muniCd: '04132', lv01Nm: '−' } },
+      documents: {
+        'common/const/area.json': {
+          ...table,
+          class20s: {
+            '0411000': { name: '東の市', parent: '040011' },
+            '0413001': { name: '西の市', parent: '040021' },
+            '0414000': { name: '別の市', parent: '040011' },
+          },
+        },
+      },
+    })
+    const answered = (await answer('宮城県仙台市'))?.split('\n')[1]
+    assert.equal(answered, fixture.answers['宮城県白石市']?.split('\n')[1])
+  })
+
+  it('市町村のない所と、表にない市町村は知らない場所とする', async () => {
     for (const reverse of [{}, { results: { muniCd: '01695' } }]) {
       assert.equal(await setup({ reverse }).answer('東京都千代田区'), null)
     }
+  })
+
+  it('200で返ったHTMLをcacheしない', async () => {
+    const { answer, broken } = setup()
+    broken.add('common/const/area.json')
+    await assert.rejects(answer('東京都千代田区'), /JSONではない応答/)
+    broken.clear()
+    assert.equal(await answer('東京都千代田区'), fixture.answers['東京都千代田区'])
   })
 
   it('概況や週間予報がなくても、ある分を返す', async () => {
@@ -199,6 +246,61 @@ describe('JmaWeatherProvider images', () => {
     const partial = setup({ documents, tile: failing('pale') })
     await partial.weather.renderRadar('東京都千代田区')
     assert.equal(partial.uploads.length, 1)
+  })
+
+  it('地点を中心に置き、拡大したtileも同じ位置に重ねる', async () => {
+    const white = await solid(255, 255, 255, 1)
+    const blue = await solid(0, 0, 255, 1)
+    const clear = await solid(0, 0, 0, 0)
+    const { weather, requests, uploads } = setup({
+      documents,
+      tile: async (url) =>
+        url.includes('/hrpns/8/227/100') ? blue : url.includes('pale') ? white : clear,
+    })
+    await weather.renderRadar('東京都千代田区')
+    // 千代田区（東経139.75度、北緯35.69度）はzoom 9で横454.8、縦201.6番目
+    const base = requests.flatMap((url) => /pale\/(9\/.+)\.png/.exec(url)?.[1] ?? []).sort()
+    const expected = [452, 453, 454, 455, 456].flatMap((x) =>
+      [199, 200, 201, 202, 203].map((y) => `9/${x}/${y}`)
+    )
+    assert.deepEqual(base, expected)
+
+    const { data, info } = await sharp(uploads[0]).raw().toBuffer({ resolveWithObject: true })
+    const red = (x: number, y: number) => data[(y * info.width + x) * info.channels] ?? -1
+    // zoom 8の227/100はzoom 9の454〜455列、200〜201行にあたる
+    assert.ok(red(512, 512) < 20)
+    assert.ok(red(280, 512) > 235 && red(860, 512) > 235)
+    assert.ok(red(512, 70) > 235 && red(512, 650) > 235)
+  })
+
+  it('tileの取得は1回だけやり直し、4xxと画像でない応答は失敗にする', async () => {
+    const clear = await solid(0, 0, 0, 0)
+    const response = { failures: 1, error: new Error('timeout') as Error, body: clear }
+    let tries = 0
+    const { weather, uploads } = setup({
+      documents,
+      tile: async (url) => {
+        if (!url.includes('/hrpns/8/227/100')) return clear
+        tries += 1
+        return tries <= response.failures ? Promise.reject(response.error) : response.body
+      },
+    })
+    response.body = Buffer.from('<html>maintenance</html>')
+    await assert.rejects(weather.renderRadar('東京都千代田区'), /地図tileを取得できません/)
+    assert.equal(tries, 2)
+    response.failures = 3
+    response.error = Object.assign(new Error('404'), {
+      isAxiosError: true,
+      response: { status: 404 },
+    })
+    await assert.rejects(weather.renderRadar('東京都千代田区'), /地図tileを取得できません/)
+    assert.equal(tries, 3)
+    response.failures = 4
+    response.error = new Error('timeout')
+    response.body = clear
+    await weather.renderRadar('東京都千代田区')
+    assert.equal(tries, 5)
+    assert.equal(uploads.length, 1)
   })
 
   it('ひまわり画像は観測時刻ごとに1枚だけ作る', async () => {
