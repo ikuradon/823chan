@@ -14,8 +14,8 @@ LINE_HEIGHT = 25
 PADDING = 8
 CREDITS = {
     "RADAR_CREDIT": [
-        "気象庁「雨雲の動き」(https://www.jma.go.jp/bosai/nowc/) を加工して作成",
-        "地図：国土地理院 地理院タイル (https://maps.gsi.go.jp/development/ichiran.html)",
+        "気象庁「雨雲の動き」(https://www.jma.go.jp/bosai/nowc/) と",
+        "国土地理院「地理院タイル」(https://maps.gsi.go.jp/development/ichiran.html) を加工して作成",
     ],
     "HIMAWARI_CREDIT": [
         "気象庁「気象衛星ひまわり」(https://www.jma.go.jp/bosai/map.html#contents=himawari) を加工して作成",
@@ -57,7 +57,8 @@ def draw(lines):
 
 with open("src/data/map-credits.ts", "w", encoding="utf-8") as file:
     file.write("// scripts/draw-map-credits.py が作るfile。直接は編集しない。\n")
-    file.write("// 文字の形はNoto Sans CJK JP（SIL Open Font License 1.1）の輪郭で、font自体は含まない。\n")
+    file.write("// 文字の形はNoto Sans CJK JPの輪郭。SIL Open Font License 1.1（docs/licenses/noto-sans-cjk.txt）\n")
+    file.write(f"// {font['name'].getDebugName(0)}\n")
     for name, lines in CREDITS.items():
         file.write("\n" + "".join(f"// {line}\n" for line in lines))
         file.write(f"export const {name} =\n  '{draw(lines)}'\n")

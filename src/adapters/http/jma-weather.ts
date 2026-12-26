@@ -469,25 +469,28 @@ function parseAreaTables(value: unknown): AreaTables {
 
 /** 府県予報区ごとの配列を1つにまとめる。 */
 function parseTableRows(value: unknown): Record<string, unknown>[] {
-  return Object.values(expectFilledRecord(value, 'forecast area table')).flatMap(recordArray)
+  const rows = Object.values(expectRecord(value, 'forecast area table')).flatMap(recordArray)
+  if (rows.length === 0) throw new Error('forecast area tableが空です')
+  return rows
 }
 
 function parseWeekAreas(value: unknown): Record<string, string[]> {
-  return Object.fromEntries(
-    Object.entries(expectFilledRecord(value, 'week area table')).map(([class10, codes]) => [
-      class10,
-      stringArray(codes),
-    ])
-  )
+  const entries = Object.entries(expectRecord(value, 'week area table'))
+    .map(([class10, codes]) => [class10, stringArray(codes)] as const)
+    .filter(([, codes]) => codes.length > 0)
+  if (entries.length === 0) throw new Error('week area tableが空です')
+  return Object.fromEntries(entries)
 }
 
 /** [府県天気予報, 週間天気予報]。週間予報はないことがある。 */
 function parseForecastDocuments(value: unknown): [short: unknown, weekly: unknown] {
-  const [short, weekly] = Array.isArray(value) ? (value as unknown[]) : []
+  const [short, weekly = { timeSeries: [] }] = Array.isArray(value) ? (value as unknown[]) : []
   if (findSeries(short, 'weathers') === undefined) {
     throw new Error('forecast API responseの形式が不正です')
   }
-  return [short, weekly ?? { timeSeries: [] }]
+  // timeSeriesがなければここで失敗にする
+  findSeries(weekly, 'reliabilities')
+  return [short, weekly]
 }
 
 function dayOf(date: Date): string {

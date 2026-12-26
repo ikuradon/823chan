@@ -84,9 +84,11 @@ export function createWeatherCommands(
     }),
     defineCommand({
       name: 'weather-forecast-alias',
-      match: regexMatch(/(?:(\S+)\s+)?(\S+)の天気(?!図)/),
-      handle: async (context, [, before = '', phrase = '']) => {
-        const request = parseForecastPhrase(before, phrase)
+      match(content) {
+        const match = /(\S+)の天気(?!図)/.exec(content)
+        return match && parseForecastPhrase(content.slice(0, match.index), match[1] ?? '')
+      },
+      handle: async (context, request) => {
         await context.reply(await forecastMessage(dependencies, request, context.clock.now()))
         return 'handled'
       },

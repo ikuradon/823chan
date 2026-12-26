@@ -155,7 +155,7 @@ describe('JmaWeatherProvider forecast', () => {
       'forecast/data/forecast/130000.json',
     ]
     for (const path of paths) {
-      for (const body of ['<html>maintenance</html>', {}, []]) {
+      for (const body of ['<html>maintenance</html>', {}, [], { message: 'error' }]) {
         const { answer, broken } = setup()
         broken.set(path, body)
         await assert.rejects(answer('東京都千代田区'), Error, path)
@@ -163,6 +163,33 @@ describe('JmaWeatherProvider forecast', () => {
         assert.equal(await answer('東京都千代田区'), fixture.answers['東京都千代田区'], path)
       }
     }
+  })
+
+  it('週間予報の形が違う応答をcacheしない', async () => {
+    const path = 'forecast/data/forecast/130000.json'
+    const { answer, broken } = setup()
+    broken.set(path, [(fixture.documents[path] as unknown[])[0], {}])
+    await assert.rejects(answer('東京都千代田区'), /timeSeries/)
+    broken.clear()
+    assert.equal(await answer('東京都千代田区'), fixture.answers['東京都千代田区'])
+  })
+
+  it('同じ政令市の別の区にある地点は、名前を示さない', async () => {
+    const table = fixture.documents['common/const/area.json'] as { class20s: object }
+    const { weather } = setup({
+      reverse: { results: { muniCd: '04207', lv01Nm: '−' } },
+      documents: {
+        'common/const/area.json': {
+          ...table,
+          class20s: {
+            ...table.class20s,
+            '0420600': { name: '白石市東区', parent: '040021' },
+            '0420700': { name: '白石市西区', parent: '040021' },
+          },
+        },
+      },
+    })
+    assert.equal((await weather.getForecast('宮城県白石市'))?.shortForecastPoint, null)
   })
 
   it('どの時刻でも、今日から週末まで抜けも昨日もなく並べる', async () => {
@@ -408,5 +435,10 @@ describe('JmaWeatherProvider images', () => {
     assert.equal(target.observedAt.toISOString(), '2026-12-26T03:30:00.000Z')
     await Promise.all([weather.renderHimawari(target), weather.renderHimawari(target)])
     assert.equal(uploads.length, 1)
+    // ひまわりの出典は1行。雨雲の出典（2行）なら上の段まで明るい
+    const { data, info } = await sharp(uploads[0]).raw().toBuffer({ resolveWithObject: true })
+    const light = (x: number, y: number) => data[(y * info.width + x) * info.channels] ?? -1
+    assert.ok(light(1020, 1020) > 180)
+    assert.ok(light(1020, 975) < 40)
   })
 })

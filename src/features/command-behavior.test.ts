@@ -161,7 +161,7 @@ describe('command behavior', () => {
               weatherCode: 100,
             })),
             shortForecastPoint: '弘前',
-            longForecastPoint: '青森',
+            longForecastPoint: place === '青森' ? '弘前' : '青森',
             overview: '概況',
           }
         },
@@ -215,31 +215,25 @@ describe('command behavior', () => {
       ['土曜日の黒石の天気', usual],
       ['今日は寒いね、黒石の天気教えて', usual],
       ['朝の黒石の天気', usual],
+      ['今日 明日 黒石の天気', usual],
+      ['しあさっての黒石の天気', usual],
+      ['黒石の明明後日の天気', usual],
+      ['黒石の天気は？ 弘前の天気は？', usual],
+      ['黒石の天気\n明日の弘前の天気', usual],
     ]
     for (const [content, expected] of cases) assert.equal(await ask(content), expected, content)
     assert.deepEqual([...new Set(places)], ['黒石'])
 
+    // 前半と後半が同じ地点でも、後半の1日だけなら地点名を添える
+    assert.match(await ask('明後日の青森の天気'), /気温は弘前の予想です$/)
+
     places.length = 0
-    for (const place of [
-      '明日香村',
-      '朝日町',
-      '夜須町',
-      '今治',
-      '日光',
-      '四日市',
-      '東京都 新宿区',
-    ]) {
-      await ask(place.includes(' ') ? `weather forecast ${place}` : `${place}の天気`)
-    }
-    assert.deepEqual(places, [
-      '明日香村',
-      '朝日町',
-      '夜須町',
-      '今治',
-      '日光',
-      '四日市',
-      '東京都 新宿区',
-    ])
+    const names = '明日香村 明日風 朝日町 夜須町 夜の森 今の浦 今治 日光 四日市 府中（広島）'.split(
+      ' '
+    )
+    for (const name of names) await ask(`${name}の天気`)
+    await ask('weather forecast 東京都 新宿区')
+    assert.deepEqual(places, [...names, '東京都 新宿区'])
 
     assert.equal(await ask('今日の天気'), '場所が不明です…')
     assert.equal(await ask('nostr:npub1abc 明日の天気'), '場所が不明です…')
