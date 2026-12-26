@@ -38,7 +38,8 @@ URLは特に書かない限り `https://www.jma.go.jp/bosai/` からの相対で
 - 政令指定都市は、区ごとに載っている市（神戸市・広島市など）と、市としてだけ載っている市
   （仙台市・横浜市など）がある。区がなければ市のcodeを使う
 - 分割の境界は町名で決まる【公式】。一次細分区域まで変わる14市町村は、町名の表をcodeに持っている。
-  仙台市青葉区の宮城総合支所と大津市北部の支所の町名は、市の資料から補った。
+  仙台市青葉区の宮城総合支所の町名は市のページから補った。大津市北部の支所の町名は、市の
+  地域分割表の検索結果の抜粋によるもので、元の資料は開けていない。
   豊田市東部は支所名の付く町（足助町・稲武町など）だけで、ほかの町は西部になる
 - 北海道・沖縄県は1つの道県が複数の `offices` に分かれる。鹿児島県の奄美地方も別。
   小笠原諸島は東京都の `class10s` の1つ（`130040`）
@@ -145,6 +146,7 @@ URLは特に書かない限り `https://www.jma.go.jp/bosai/` からの相対で
 - 週間天気予報: https://www.jma.go.jp/jma/kishou/know/kurashi/shukan.html
 - 高解像度降水ナウキャスト: https://www.jma.go.jp/jma/kishou/know/kurashi/highres_nowcast.html
 - 分割された市町村の一覧: https://www.jma.go.jp/jma/kishou/know/yougo_hp/shichoson_ichiran.html
+- 仙台市宮城総合支所の所管区域: https://www.city.sendai.jp/aoba-kusesuishin/aobaku/shokai/profile/shokankuiki.html
 - 発表区域: https://www.jma.go.jp/jma/kishou/know/saibun/index.html
 - 気象庁ホームページの利用規約: https://www.jma.go.jp/jma/kishou/info/coment.html
 - 地理院tile一覧: https://maps.gsi.go.jp/development/ichiran.html
