@@ -43,10 +43,11 @@ export async function main(): Promise<void> {
   const clock = new SystemClock()
   const privateKey = hexToBytes(config.privateKeyHex)
   const relay = new NostrRelayClient(config.relayUrl, { logger: consoleLogger })
-  const publisher = new NostrPublisher(relay, new EventFactory(privateKey, clock), consoleLogger)
+  const eventFactory = new EventFactory(privateKey, clock)
+  const publisher = new NostrPublisher(relay, eventFactory, consoleLogger)
   const http = createHttpClient()
   const locations = new GsiLocationProvider(http)
-  const imageHost = new ImageHost(http, config.imageHost)
+  const imageHost = new ImageHost(http, config.blossomServerUrl, eventFactory)
   const relayQuery = new StrfryRelayQuery(config.strfryExecutable)
   const keyValueStore =
     config.redisUrl === undefined ? undefined : new RedisKeyValueStore(config.redisUrl)

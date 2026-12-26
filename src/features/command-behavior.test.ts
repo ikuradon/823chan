@@ -7,6 +7,7 @@ import { createDefaultSystemState, createDefaultUserState } from '@/core/state.j
 import { createAccessCommands } from '@/features/access/commands.js'
 import { createCommandRegistry } from '@/features/registry.js'
 import { createSearchCommands } from '@/features/search/commands.js'
+import { createWeatherCommands } from '@/features/weather/commands.js'
 import type { NoteSearchResult } from '@/ports/external-services.js'
 
 const commands = createCommandRegistry({
@@ -133,6 +134,36 @@ describe('command behavior', () => {
     assert.match(message, /\(ping\) : pong!と返信します！/)
     assert.match(message, /\(help\|ヘルプ\|へるぷ\)/)
   })
+
+  it('画像のuploadに失敗したら理由をlogに残して返信し、ひまわりのcacheは変えない', async () => {
+    const errors: unknown[][] = []
+    const fail = async () => Promise.reject(new Error('upload failed'))
+    const weatherCommands = createWeatherCommands({
+      locations: { find: async () => null },
+      weather: {
+        getForecast: async () => null,
+        getWeatherMapUrl: async () => '',
+        getLatestHimawariTarget: async () => ({
+          baseTime: '20260725000000',
+          validTime: '20260725000000',
+          observedAt: new Date('2026-07-25T00:00:00+09:00'),
+        }),
+        renderHimawari: fail,
+        renderRadar: fail,
+      },
+      logger: { info: () => undefined, error: (...args) => errors.push(args) },
+    })
+    const system = createDefaultSystemState()
+    const before = structuredClone(system.himawariCache)
+    for (const content of ['ひまわり', 'weather himawari', 'weather radar 東京']) {
+      assert.deepEqual(await execute(content, { commands: weatherCommands, system }), [
+        '何か問題が発生しました…',
+      ])
+    }
+    assert.deepEqual(system.himawariCache, before)
+    assert.equal(errors.length, 3)
+    assert.match(String(errors[0]?.[1]), /upload failed/)
+  })
 })
 
 async function execute(
@@ -140,12 +171,13 @@ async function execute(
   options: {
     user?: ReturnType<typeof createDefaultUserState>
     commands?: ReturnType<typeof createAccessCommands>
+    system?: ReturnType<typeof createDefaultSystemState>
   } = {}
 ): Promise<string[]> {
   const replies: string[] = []
   await dispatchCommands(options.commands ?? commands, {
     event: event(content),
-    system: createDefaultSystemState(),
+    system: options.system ?? createDefaultSystemState(),
     user: options.user ?? createDefaultUserState(),
     clock: {
       now: () => new Date(1_000_000),

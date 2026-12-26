@@ -74,31 +74,6 @@ describe('HTTP adapters', () => {
     })
   })
 
-  it('image host responseからURLを取得する', async () => {
-    const host = new ImageHost(
-      fakeHttp({
-        post: async () => ({ data: { image: { url: 'https://images.example/image.webp' } } }),
-      }),
-      {
-        baseUrl: 'https://images.example',
-        apiKey: 'key',
-        albumId: 'album',
-      }
-    )
-
-    assert.equal(
-      await host.upload('image', Buffer.from('image')),
-      'https://images.example/image.webp'
-    )
-
-    const invalid = new ImageHost(fakeHttp({ post: async () => ({ data: {} }) }), {
-      baseUrl: 'https://images.example',
-      apiKey: 'key',
-      albumId: 'album',
-    })
-    await assert.rejects(invalid.upload('image', Buffer.from('image')), /URL/)
-  })
-
   it('healthcheckのresponseとerrorを伝える', async () => {
     const healthcheck = new HttpHealthcheck(
       fakeHttp({ get: async () => ({ data: { ok: true } }) }),
@@ -325,7 +300,7 @@ describe('HTTP adapters', () => {
         },
       }),
       locations,
-      new ImageHost(fakeHttp({}), { baseUrl: '', apiKey: '', albumId: '' }),
+      unusedImageHost(),
       {
         now: () => new Date('2026-07-25T00:00:00+09:00'),
         unixTime: () => 1,
@@ -343,7 +318,7 @@ describe('HTTP adapters', () => {
     const provider = new JmaWeatherProvider(
       fakeHttp({ get: async () => ({ data: { near: { now: [] } } }) }),
       { find: async () => null },
-      new ImageHost(fakeHttp({}), { baseUrl: '', apiKey: '', albumId: '' }),
+      unusedImageHost(),
       {
         now: () => new Date('2026-07-25T00:00:00+09:00'),
         unixTime: () => 1,
@@ -353,6 +328,12 @@ describe('HTTP adapters', () => {
     await assert.rejects(provider.getWeatherMapUrl(), /見つかりません/)
   })
 })
+
+function unusedImageHost(): ImageHost {
+  return new ImageHost(fakeHttp({}), 'https://blossom.example', {
+    blossomUpload: () => assert.fail('uploadしないtestです'),
+  })
+}
 
 function httpError(
   status: number,

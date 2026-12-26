@@ -77,7 +77,7 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 - `strfry.ts`: timeout付き非同期process実行
 - `expression-calculator.ts`: tokenize、式parse、任意精度decimal計算
 - `redis.ts`: optional service
-- `http/*`: external API responseのvalidationとDTO変換。`http/argus-search.ts` はsearch.yabu.me（Argus）のnote検索で、rate limitと拒否理由を `NoteSearchResult` に変換する
+- `http/*`: external API responseのvalidationとDTO変換。`http/argus-search.ts` はsearch.yabu.me（Argus）のnote検索で、rate limitと拒否理由を `NoteSearchResult` に変換する。`http/image-host.ts` はBlossom serverへの画像upload
 
 外部responseはadapter境界で `unknown` として受け、必要なfieldを検証する。
 

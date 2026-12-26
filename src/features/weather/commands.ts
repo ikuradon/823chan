@@ -57,7 +57,7 @@ export function createWeatherCommands(
             message = await weatherMapMessage(dependencies.weather)
             break
           case 'himawari':
-            message = await himawariMessage(dependencies.weather, context.system.himawariCache)
+            message = await himawariMessage(dependencies, context.system.himawariCache)
             break
           case 'radar':
             message =
@@ -88,9 +88,7 @@ export function createWeatherCommands(
       name: 'weather-himawari-alias',
       match: regexMatch(/ひまわり/i),
       handle: async (context) => {
-        await context.reply(
-          await himawariMessage(dependencies.weather, context.system.himawariCache)
-        )
+        await context.reply(await himawariMessage(dependencies, context.system.himawariCache))
         return 'handled'
       },
     }),
@@ -142,21 +140,26 @@ async function weatherMapMessage(weather: WeatherProvider): Promise<string> {
 }
 
 async function himawariMessage(
-  weather: WeatherProvider,
+  dependencies: WeatherCommandDependencies,
   cache: { lastHimawariDate: number; lastHimawariUrl: string }
 ): Promise<string> {
-  const target = await weather.getLatestHimawariTarget()
-  const targetUnixTime = Math.floor(target.observedAt.getTime() / 1_000)
+  try {
+    const target = await dependencies.weather.getLatestHimawariTarget()
+    const targetUnixTime = Math.floor(target.observedAt.getTime() / 1_000)
 
-  if (targetUnixTime > cache.lastHimawariDate) {
-    const image = await weather.renderHimawari(target)
-    cache.lastHimawariDate = targetUnixTime
-    cache.lastHimawariUrl = image.url
+    if (targetUnixTime > cache.lastHimawariDate) {
+      const image = await dependencies.weather.renderHimawari(target)
+      cache.lastHimawariDate = targetUnixTime
+      cache.lastHimawariUrl = image.url
+    }
+
+    return `${format(target.observedAt, 'yyyy-MM-dd HH:mm')}現在の気象衛星ひまわりの画像です！\n${
+      cache.lastHimawariUrl
+    }`
+  } catch (error) {
+    dependencies.logger.error('ひまわり画像の生成に失敗しました', error)
+    return '何か問題が発生しました…'
   }
-
-  return `${format(target.observedAt, 'yyyy-MM-dd HH:mm')}現在の気象衛星ひまわりの画像です！\n${
-    cache.lastHimawariUrl
-  }`
 }
 
 async function radarMessage(
