@@ -117,23 +117,34 @@ export async function runDailyRanking(
     until: getUnixTime(until),
   })
 
+  const failures: unknown[] = []
   for (const { kind, label } of [
     { kind: 1, label: 'ノート' },
     { kind: 6, label: 'リポスト' },
     { kind: 7, label: 'リアクション' },
   ]) {
-    const ranking = await generateRanking(
-      countUserEvents(events.filter((event) => event.kind === kind)),
-      dependencies.relayQuery
-    )
-    await dependencies.publisher.post(
-      `${label}(kind: ${kind})ランキングです！\n集計期間：${format(
-        yesterday,
-        'yyyy-MM-dd HH:mm'
-      )} → ${format(until, 'yyyy-MM-dd HH:mm')}\n\n${ranking}`,
-      null,
-      { priority: true }
-    )
+    try {
+      const ranking = await generateRanking(
+        countUserEvents(events.filter((event) => event.kind === kind)),
+        dependencies.relayQuery
+      )
+      await dependencies.publisher.post(
+        `${label}(kind: ${kind})ランキングです！\n集計期間：${format(
+          yesterday,
+          'yyyy-MM-dd HH:mm'
+        )} → ${format(until, 'yyyy-MM-dd HH:mm')}\n\n${ranking}`,
+        null,
+        { priority: true }
+      )
+    } catch (error) {
+      failures.push(new Error(`${label}ランキングを投稿できませんでした`, { cause: error }))
+    }
+  }
+  // 1つが失敗しても残りを投稿してから、失敗を伝える
+  if (failures.length > 0) {
+    throw failures.length === 1
+      ? failures[0]
+      : new AggregateError(failures, 'ランキングの投稿に失敗しました')
   }
 }
 

@@ -7,6 +7,7 @@ import { verifyEvent } from 'nostr-tools/pure'
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
 import { INFO_COOLDOWN_SECONDS } from '@/core/state.js'
 import { greetingMessage } from '@/features/basic/commands.js'
+import { toSafeDisplayName } from '@/features/relay-stats/display-name.js'
 import { ServiceBusyError, type RelayQuery } from '@/ports/external-services.js'
 
 export interface UserEventCount {
@@ -229,7 +230,9 @@ function getDisplayName(metadata: Event): string | undefined {
     }
     const record = value as Record<string, unknown>
     const displayName = record.display_name ?? record.displayName
-    return typeof displayName === 'string' ? displayName : undefined
+    return typeof displayName === 'string'
+      ? toSafeDisplayName(displayName, metadata.pubkey)
+      : undefined
   } catch {
     return undefined
   }

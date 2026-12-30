@@ -4,6 +4,8 @@ import { describe, it } from 'node:test'
 import type { ScheduledTask, TaskContext, TaskFn, TaskOptions } from 'node-cron'
 import type { Event } from 'nostr-tools/core'
 import type { Filter } from 'nostr-tools/filter'
+import { npubEncode } from 'nostr-tools/nip19'
+import { finalizeEvent } from 'nostr-tools/pure'
 
 import { defineCommand } from '@/core/command.js'
 import { type BotState, createDefaultSystemState, normalizeSystemState } from '@/core/state.js'
@@ -694,6 +696,48 @@ describe('runtime jobs', () => {
     assert.equal(posts.length, 3)
     assert.match(posts[0] ?? '', /ノート\(kind: 1\)ランキング/)
     assert.match(posts[2] ?? '', /リアクション\(kind: 7\)ランキング/)
+  })
+})
+
+describe('日次ranking', () => {
+  it('名前を安全な形にし、1つの投稿に失敗しても残りを投稿する', async () => {
+    const secretKey = new Uint8Array(32).fill(7)
+    const metadata = finalizeEvent(
+      {
+        kind: 0,
+        content: JSON.stringify({
+          display_name: `太郎\n#tag https://example.com ${'あ'.repeat(65_000)}`,
+        }),
+        tags: [],
+        created_at: 1,
+      },
+      secretKey
+    )
+    const posts: string[] = []
+    await assert.rejects(
+      runDailyRanking({
+        clock: { now: () => new Date(2026, 6, 25, 12), unixTime: () => 0 },
+        relayQuery: {
+          scan: async () => [1, 6, 7].map((kind) => event({ kind, pubkey: metadata.pubkey })),
+          count: async () => 0,
+          metadata: async () => metadata,
+        },
+        publisher: {
+          reply: async () => undefined,
+          post: async (content) => {
+            if (content.includes('kind: 1)')) throw new Error('rejected')
+            posts.push(content)
+          },
+          reaction: async () => undefined,
+        },
+      }),
+      /ノートランキングを投稿できませんでした/
+    )
+    assert.equal(posts.length, 2)
+    const row = posts[0]?.split('\n').slice(3)
+    assert.deepEqual(row, [
+      `🥇 1 太郎 tag ${'あ'.repeat(22)}… (nostr:${npubEncode(metadata.pubkey)})`,
+    ])
   })
 })
 
