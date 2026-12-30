@@ -61,7 +61,7 @@ export async function forgetAfterRestore(
     logger.info(
       savedAt === undefined
         ? 'stateを最後に保存した日時: 記録なし（どの頼みよりも古いとみなします）'
-        : `stateを最後に保存した日時: ${time(savedAt)}（バックアップの日時より新しければ、先にbotが動いています。戻し直してください）`
+        : `stateを最後に保存した日時: ${time(savedAt)}（バックアップの日時より新しいのは、先にbotかこのcommandが動いたとき。botなら戻し直してください）`
     )
     logger.info(`state: ${counts(result.state)}`)
     logger.info(
