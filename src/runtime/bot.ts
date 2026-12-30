@@ -7,6 +7,7 @@ import type { MemoryStore } from '@/ports/memory-store.js'
 import type { Publisher } from '@/ports/publisher.js'
 import type { RelayClient } from '@/ports/relay-client.js'
 import { registerJobs, type RegisteredJobs } from '@/runtime/jobs.js'
+import { ReminderDeletions } from '@/runtime/reminder-deletions.js'
 import { createShutdownController } from '@/runtime/shutdown.js'
 import { registerSubscriptions, type RegisteredSubscriptions } from '@/runtime/subscriptions.js'
 
@@ -89,8 +90,17 @@ export async function startBot(dependencies: BotDependencies): Promise<void> {
     await dependencies.relay.connect()
     dependencies.logger.info('リレーに接続しました')
 
+    const saveState = () => dependencies.memoryStore.save(state)
+    const reminderDeletions = new ReminderDeletions({
+      relay: dependencies.relay,
+      state,
+      clock: dependencies.clock,
+      logger: dependencies.logger,
+      saveState,
+    })
     registeredJobs = registerJobs({
       state,
+      reminderDeletions,
       memoryStore: dependencies.memoryStore,
       publisher: dependencies.publisher,
       relayQuery: dependencies.relayQuery,
@@ -105,13 +115,14 @@ export async function startBot(dependencies: BotDependencies): Promise<void> {
       publisher: dependencies.publisher,
       commands: dependencies.commands,
       state,
+      reminderDeletions,
       clock: dependencies.clock,
       random: dependencies.random,
       logger: dependencies.logger,
       botPublicKey: dependencies.botPublicKey,
       startedAtUnixTime,
       requestShutdown: () => shutdownAndExit('command'),
-      saveState: () => dependencies.memoryStore.save(state),
+      saveState,
     })
   } catch (error) {
     removeProcessListeners()

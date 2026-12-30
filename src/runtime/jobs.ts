@@ -28,6 +28,8 @@ export interface JobDependencies {
   relayQuery: RelayQuery
   healthcheck?: Healthcheck
   relay: Pick<RelayClient, 'getStatus'>
+  /** 接続してから、削除されたnoteの予定を取り除き終えたか。 */
+  reminderDeletions: { isReady(): boolean }
   clock: Clock
   logger: Logger
   timezone: string
@@ -165,7 +167,7 @@ const deliveryAttempts = new WeakMap<Reminder, DeliveryAttempts>()
 
 type ReminderDeliveryDependencies = Pick<
   JobDependencies,
-  'clock' | 'logger' | 'memoryStore' | 'publisher' | 'state'
+  'clock' | 'logger' | 'memoryStore' | 'publisher' | 'reminderDeletions' | 'state'
 >
 
 export async function runReminderDelivery(
@@ -180,6 +182,9 @@ export async function runReminderDelivery(
     .sort((a, b) => lastAttempt(a) - lastAttempt(b))
 
   for (let start = 0; start < due.length; start += REMINDER_BATCH_SIZE) {
+    if (!dependencies.reminderDeletions.isReady()) {
+      return
+    }
     const batch = due
       .slice(start, start + REMINDER_BATCH_SIZE)
       .filter((reminder) => state.system.reminderList.includes(reminder))

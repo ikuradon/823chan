@@ -11,6 +11,7 @@ import type {
   RelayStatus,
   RelaySubscription,
   RelaySubscriptionHandlers,
+  SubscribeOptions,
 } from '@/ports/relay-client.js'
 
 useWebSocketImplementation(WebSocket)
@@ -29,6 +30,7 @@ export interface RelayTransport {
     handlers: {
       onevent(event: Event): void
       oneose?: () => void
+      eoseTimeout?: number
     }
   ): RelayTransportSubscription
   close(): void
@@ -84,8 +86,12 @@ export class NostrRelayClient implements RelayClient {
     return this.supervisor.publish(event, options)
   }
 
-  subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): RelaySubscription {
-    return this.supervisor.subscribe(filters, handlers)
+  subscribe(
+    filters: readonly Filter[],
+    handlers: RelaySubscriptionHandlers,
+    options?: SubscribeOptions
+  ): RelaySubscription {
+    return this.supervisor.subscribe(filters, handlers, options)
   }
 
   close(): void {

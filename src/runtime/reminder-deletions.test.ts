@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { Event } from 'nostr-tools/core'
+import type { Filter } from 'nostr-tools/filter'
+
+import { NostrRelayClient, type RelayTransport } from '@/adapters/nostr-relay.js'
+import { createDefaultSystemState } from '@/core/state.js'
+import { ReminderDeletions } from '@/runtime/reminder-deletions.js'
+
+describe('ReminderDeletions', () => {
+  it('接続したら、残っている予定について削除の履歴を読み、終わるまで配信を待たせる', async () => {
+    const { connect, deletions, names, latest, saves } = harness(['a', 'b'])
+    assert.equal(deletions.isReady(), false)
+    await connect()
+    assert.deepEqual(latest().filters(), [{ kinds: [5], since: 1_000 }])
+
+    await latest().finish(0)
+    assert.deepEqual(latest().filters(), [
+      { kinds: [5], since: 1_000 },
+      { kinds: [5], '#e': ['a', 'b'] },
+    ])
+    assert.equal(deletions.isReady(), false)
+
+    await latest().send(1, deletion('other', 'b'))
+    await latest().send(1, deletion('author', 'a'))
+    assert.deepEqual([names(), saves()], [['b'], 1])
+    await latest().finish(1)
+    assert.equal(deletions.isReady(), true)
+    assert.deepEqual(latest().open(), [0])
+
+    // 読み終えたあとの削除も受け取る
+    await latest().send(0, deletion('author', 'b'))
+    assert.deepEqual(names(), [])
+  })
+
+  it('つなぎ直したら、そのときの予定を60秒の制限なしに読み直す', async () => {
+    const { add, advance, connect, deletions, latest, names, reconnect } = harness(['a'])
+    await connect()
+    await latest().finish(0)
+    await latest().finish(1)
+    add('added')
+
+    latest().disconnect()
+    assert.equal(deletions.isReady(), false)
+    advance(600)
+    await reconnect()
+    assert.equal(deletions.isReady(), false)
+    await latest().finish(0)
+    assert.deepEqual(latest().filters().slice(1), [{ kinds: [5], '#e': ['a', 'added'] }])
+    await latest().send(1, deletion('author', 'added'))
+    await latest().finish(1)
+    assert.deepEqual([names(), deletions.isReady()], [['a'], true])
+  })
+
+  it('読んでいる途中で切れても、つなぎ直した先で全部を読むまで待つ', async () => {
+    const { advance, connect, deletions, latest, reconnect } = harness(['a'])
+    await connect()
+    await latest().finish(0)
+    latest().disconnect()
+    advance(600)
+    await reconnect()
+    // 前の接続で始めた購読も、期間を限らずに読み直す
+    const index = latest()
+      .filters()
+      .findIndex((filter) => filter['#e'] !== undefined)
+    assert.deepEqual(latest().filters()[index], { kinds: [5], '#e': ['a'] })
+    await latest().finish(index)
+    assert.equal(deletions.isReady(), false)
+
+    await latest().finish(0)
+    await latest().finish(latest().filters().length - 1)
+    assert.equal(deletions.isReady(), true)
+  })
+
+  it('予定がなければすぐに、リレーが応答しなくても30秒で配信できる', async () => {
+    const empty = harness([])
+    await empty.connect()
+    await empty.latest().finish(0)
+    assert.equal(empty.deletions.isReady(), true)
+    assert.equal(empty.latest().filters().length, 1)
+
+    const silent = harness(['a'])
+    await silent.connect()
+    silent.advance(29)
+    assert.equal(silent.deletions.isReady(), false)
+    silent.advance(1)
+    assert.equal(silent.deletions.isReady(), true)
+  })
+
+  it('多くの予定は500件ずつに分け、全部を読み終えるまで待つ', async () => {
+    const { connect, deletions, latest } = harness(
+      Array.from({ length: 1_001 }, (_, index) => `${index}`)
+    )
+    await connect()
+    await latest().finish(0)
+    assert.deepEqual(
+      latest()
+        .filters()
+        .slice(1)
+        .map((filter) => filter['#e']?.length),
+      [500, 500, 1]
+    )
+    // 1つの購読の読み終わりは、リレーの知らせか30秒の期限で決まる
+    assert.equal(latest().timeouts()[1], 30_000)
+    await latest().finish(1)
+    await latest().finish(3)
+    assert.equal(deletions.isReady(), false)
+    await latest().finish(2)
+    assert.equal(deletions.isReady(), true)
+  })
+
+  it('閉じたら、読んでいる途中の購読も閉じる', async () => {
+    const { connect, latest, subscription } = harness(['a'])
+    await connect()
+    await latest().finish(0)
+    subscription.close()
+    assert.deepEqual(latest().open(), [])
+  })
+})
+
+type Handlers = Parameters<RelayTransport['subscribe']>[1]
+
+class FakeTransport implements RelayTransport {
+  connected = false
+  onclose: (() => void) | null = null
+  private readonly subscriptions: { filters: Filter[]; handlers: Handlers; closed: boolean }[] = []
+
+  async connect(): Promise<void> {
+    this.connected = true
+  }
+
+  async publish(): Promise<string> {
+    return 'ok'
+  }
+
+  subscribe(filters: Filter[], handlers: Handlers): { close(): void } {
+    const subscription = { filters, handlers, closed: false }
+    this.subscriptions.push(subscription)
+    return {
+      close: () => {
+        subscription.closed = true
+      },
+    }
+  }
+
+  close(): void {
+    this.connected = false
+  }
+
+  disconnect(): void {
+    this.connected = false
+    this.onclose?.()
+  }
+
+  filters = () => this.subscriptions.flatMap(({ filters }) => filters)
+  timeouts = () => this.subscriptions.map(({ handlers }) => handlers.eoseTimeout)
+  open = () => this.subscriptions.flatMap(({ closed }, index) => (closed ? [] : [index]))
+
+  async send(index: number, event: Event): Promise<void> {
+    this.subscriptions[index]?.handlers.onevent(event)
+    await flush()
+  }
+
+  async finish(index: number): Promise<void> {
+    this.subscriptions[index]?.handlers.oneose?.()
+    await flush()
+  }
+}
+
+function harness(eventIds: readonly string[]) {
+  let now = 1_000
+  let saves = 0
+  const transports: FakeTransport[] = []
+  const relay = new NostrRelayClient('wss://relay.example', {
+    transportFactory: () => {
+      const transport = new FakeTransport()
+      transports.push(transport)
+      return transport
+    },
+    reconnectBackoffMs: [1],
+    random: () => 0,
+    now: () => now * 1_000,
+  })
+  const state = { system: createDefaultSystemState(), users: new Map() }
+  const add = (eventId: string) => {
+    state.system.reminderList = [
+      ...state.system.reminderList,
+      { remindAt: 0, eventId, eventPubkey: 'author', eventKind: 1, eventTags: [], content: '' },
+    ]
+  }
+  eventIds.forEach(add)
+  const deletions = new ReminderDeletions({
+    relay,
+    state,
+    clock: { now: () => new Date(now * 1_000), unixTime: () => now },
+    logger: { info: () => undefined, error: () => undefined },
+    saveState: () => {
+      saves += 1
+    },
+  })
+  const subscription = deletions.subscribe(now, (handler) => handler())
+  const latest = () => transports.at(-1) ?? assert.fail('接続していない')
+  return {
+    add,
+    deletions,
+    latest,
+    subscription,
+    names: () => state.system.reminderList.map(({ eventId }) => eventId),
+    saves: () => saves,
+    advance: (seconds: number) => {
+      now += seconds
+    },
+    connect: () => relay.connect(),
+    reconnect: async () => {
+      const deadline = Date.now() + 2_000
+      while (relay.getStatus().state !== 'connected') {
+        assert.ok(Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 1))
+      }
+    },
+  }
+}
+
+function deletion(pubkey: string, eventId: string): Event {
+  return {
+    id: `delete-${pubkey}-${eventId}`,
+    pubkey,
+    kind: 5,
+    content: '',
+    tags: [['e', eventId]],
+    created_at: 1,
+    sig: '',
+  }
+}
+
+async function flush(): Promise<void> {
+  await new Promise<void>((resolve) => setImmediate(resolve))
+}

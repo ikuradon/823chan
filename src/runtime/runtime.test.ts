@@ -40,6 +40,7 @@ describe('runtime subscriptions', () => {
     }
     registerSubscriptions({
       relay,
+      reminderDeletions: { subscribe: () => ({ close: () => undefined }) },
       publisher: {
         reply: async (content) => {
           replies.push(content)
@@ -99,6 +100,7 @@ describe('runtime subscriptions', () => {
     })
     const subscriptions = registerSubscriptions({
       relay,
+      reminderDeletions: { subscribe: () => ({ close: () => undefined }) },
       publisher: {
         reply: async (content) => {
           replies.push(content)
@@ -129,7 +131,7 @@ describe('runtime subscriptions', () => {
 
     const running = relay.subscriptions[1]?.handlers.onEvent(event({ content: 'slow' }))
     assert.deepEqual(await subscriptions.stop(10), { timedOutHandlers: 1 })
-    assert.equal(relay.closedSubscriptions, 3)
+    assert.equal(relay.closedSubscriptions, 2)
 
     await relay.subscriptions[1]?.handlers.onEvent(event({ id: 'late', content: 'slow' }))
     releaseHandler()
@@ -200,28 +202,25 @@ describe('eventの受付', () => {
     assert.deepEqual(other.posts, ['👋'])
   })
 
-  it('本人が元のnoteを削除したら、リマインダも取り除いて保存する', async () => {
-    const { state, saves, start } = subscriptionHarness()
-    state.system.reminderList = ['a', 'b'].map((eventId) => ({
-      remindAt: 1,
-      eventId,
-      eventPubkey: 'author',
-      eventKind: 1,
-      eventTags: [],
-      content: '',
-    }))
-    const { relay } = start()
-    assert.deepEqual(
-      relay.subscriptions.slice(2).map(({ filters }) => filters),
-      [[{ kinds: [5], since: 1_000 }], [{ kinds: [5], '#e': ['a', 'b'] }]]
-    )
-    const remove = (pubkey: string, id: string) =>
-      relay.subscriptions[2]?.handlers.onEvent(event({ kind: 5, pubkey, tags: [['e', id]] }))
-    await remove('other', 'a')
-    await remove('author', 'unknown')
-    assert.deepEqual([names(state), saves()], [['a', 'b'], 0])
-    await remove('author', 'a')
-    assert.deepEqual([names(state), saves()], [['b'], 1])
+  it('先の日時のeventは、答える前に記録を保存する。ふつうのeventでは保存しない', async () => {
+    const { state, saves, start, failSaving } = subscriptionHarness()
+    const { command, name, replies, posts } = start()
+    await command({ id: 'now', pubkey: 'a', content: 'ping', created_at: 1_000 })
+    await command({ id: 'past', pubkey: 'b', content: 'ping', created_at: 990 })
+    assert.deepEqual(saves, [])
+
+    await command({ id: 'ahead', pubkey: 'c', content: 'ping', created_at: 1_600 })
+    await name({ id: 'ahead', content: '823', created_at: 1_600 })
+    // 保存したときには、まだ答えていない
+    assert.deepEqual(saves, [
+      { keys: ['now', 'ahead'], answers: 2 },
+      { keys: ['now', 'ahead', 'name:ahead'], answers: 3 },
+    ])
+    assert.equal(state.system.handledEvents.length, 3)
+
+    failSaving()
+    await command({ id: 'unsaved', pubkey: 'd', content: 'ping', created_at: 1_600 })
+    assert.deepEqual([replies.length, posts.length], [4, 1])
   })
 })
 
@@ -254,6 +253,7 @@ describe('runtime jobs', () => {
 
     const dependencies = {
       state,
+      reminderDeletions: { isReady: () => true },
       memoryStore: {
         load: () => state,
         save: () => undefined,
@@ -444,6 +444,7 @@ describe('runtime jobs', () => {
     const savedReminderIds: string[][] = []
 
     await runReminderDelivery({
+      reminderDeletions: { isReady: () => true },
       state,
       clock: { now: () => new Date(2_000), unixTime: () => 2 },
       logger: { info: () => undefined, error: () => undefined },
@@ -506,6 +507,7 @@ describe('runtime jobs', () => {
     const errors: Array<{ message: string; details?: unknown }> = []
     const dependencies = {
       state,
+      reminderDeletions: { isReady: () => true },
       clock: { now: () => new Date(2_000), unixTime: () => 2 },
       logger: {
         info: () => undefined,
@@ -576,6 +578,7 @@ describe('runtime jobs', () => {
     const errors: unknown[] = []
 
     await runReminderDelivery({
+      reminderDeletions: { isReady: () => true },
       state,
       clock: { now: () => new Date(2_000), unixTime: () => 2 },
       logger: {
@@ -638,6 +641,16 @@ describe('runtime jobs', () => {
       replies.map(({ created_at }) => created_at - (replies[0]?.created_at ?? 0)),
       [0, 0, 600]
     )
+  })
+
+  it('削除の履歴を読み終えるまで、reminderを配信しない', async () => {
+    const { run, replies, setReady, state } = reminderHarness(['a'])
+    setReady(false)
+    await run()
+    assert.deepEqual([replies.length, names(state)], [0, ['a']])
+    setReady(true)
+    await run()
+    assert.deepEqual([replies.length, names(state)], [1, []])
   })
 
   it('多くのreminderは50件ずつ送り、送れない状態なら次の回に、まだ試していないものから送る', async () => {
@@ -1102,21 +1115,26 @@ describe('shutdown', () => {
 function subscriptionHarness() {
   const state: BotState = { system: createDefaultSystemState(), users: new Map() }
   let failing = false
-  let saves = 0
+  let answers = 0
+  let savingFails = false
+  const saves: { keys: string[]; answers: number }[] = []
   const start = () => {
     const relay = new FakeRelay()
     const replies: string[] = []
     const posts: string[] = []
     registerSubscriptions({
       relay,
+      reminderDeletions: { subscribe: () => ({ close: () => undefined }) },
       publisher: {
         reply: async (content) => {
           replies.push(content)
+          answers += 1
         },
         post: async (content) => {
           await Promise.resolve()
           if (failing) throw new Error('publish failed')
           posts.push(content)
+          answers += 1
         },
         reaction: async () => undefined,
       },
@@ -1138,7 +1156,8 @@ function subscriptionHarness() {
       startedAtUnixTime: 990,
       requestShutdown: () => undefined,
       saveState: () => {
-        saves += 1
+        if (savingFails) throw new Error('disk full')
+        saves.push({ keys: state.system.handledEvents.map(({ key }) => key), answers })
       },
     })
     const send = (index: number) => async (overrides: Partial<Event>) =>
@@ -1148,7 +1167,10 @@ function subscriptionHarness() {
   return {
     state,
     start,
-    saves: () => saves,
+    saves,
+    failSaving: () => {
+      savingFails = true
+    },
     failPosting: (value: boolean) => {
       failing = value
     },
@@ -1168,18 +1190,23 @@ function reminderHarness(ids: readonly string[]) {
   }))
   const failures = new Map<string, Error>()
   const replies: Event[] = []
+  let ready = true
   let sending = 0
   let peak = 0
   return {
     state,
     replies,
     peak: () => peak,
+    setReady: (value: boolean) => {
+      ready = value
+    },
     fail: (id: string, error: Error) => failures.set(id, error),
     wait: (seconds: number) => {
       now += seconds
     },
     run: () =>
       runReminderDelivery({
+        reminderDeletions: { isReady: () => ready },
         state,
         clock: { now: () => new Date(now * 1_000), unixTime: () => now },
         logger: { info: () => undefined, error: () => undefined },

@@ -2,7 +2,11 @@ import type { Event } from 'nostr-tools/core'
 import type { Filter } from 'nostr-tools/filter'
 
 import type { Logger } from '@/ports/logger.js'
-import type { RelaySubscription, RelaySubscriptionHandlers } from '@/ports/relay-client.js'
+import type {
+  RelaySubscription,
+  RelaySubscriptionHandlers,
+  SubscribeOptions,
+} from '@/ports/relay-client.js'
 import type { RelayTransport, RelayTransportSubscription } from '@/adapters/nostr-relay.js'
 
 const DEFAULT_RECONNECT_OVERLAP_SECONDS = 5
@@ -32,6 +36,7 @@ interface ManagedSubscription {
   id: number
   filters: Filter[]
   handlers: RelaySubscriptionHandlers
+  options: SubscribeOptions
   active?: RelayTransportSubscription
   activationCount: number
   lastEventCreatedAt?: number
@@ -73,7 +78,11 @@ export class RelaySubscriptionRegistry {
     this.onEventReceived = options.onEventReceived
   }
 
-  subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): RelaySubscription {
+  subscribe(
+    filters: readonly Filter[],
+    handlers: RelaySubscriptionHandlers,
+    options: SubscribeOptions = {}
+  ): RelaySubscription {
     if (this.closed) {
       throw new Error('終了済みのリレー接続にはsubscribeできません')
     }
@@ -85,6 +94,7 @@ export class RelaySubscriptionRegistry {
       id: this.nextSubscriptionId,
       filters: structuredClone([...filters]),
       handlers,
+      options,
       activationCount: 0,
       seenEventIds: new Map(),
       closed: false,
@@ -169,13 +179,16 @@ export class RelaySubscriptionRegistry {
                 this.logger.error('リレーのEOSE処理に失敗しました', error)
               })
             },
+      ...(subscription.options.endOfStoredEventsTimeoutMs === undefined
+        ? {}
+        : { eoseTimeout: subscription.options.endOfStoredEventsTimeoutMs }),
     })
     subscription.activationCount += 1
   }
 
   private createActivationFilters(subscription: ManagedSubscription): Filter[] {
     const filters = structuredClone(subscription.filters)
-    if (subscription.activationCount === 0) {
+    if (subscription.activationCount === 0 || subscription.options.fullHistory === true) {
       return filters
     }
 

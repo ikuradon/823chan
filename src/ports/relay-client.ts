@@ -46,10 +46,21 @@ export interface PublishOptions {
   priority?: boolean
 }
 
+export interface SubscribeOptions {
+  /** 再接続のときも、最近の分に限らずfilterどおりに読み直す。 */
+  fullHistory?: boolean
+  /** リレーが読み終わりを知らせないときに、終わったとみなすまでの時間。 */
+  endOfStoredEventsTimeoutMs?: number
+}
+
 export interface RelayClient {
   connect(): Promise<void>
   getStatus(): RelayStatus
   publish(event: Event, options?: PublishOptions): Promise<string>
-  subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): RelaySubscription
+  subscribe(
+    filters: readonly Filter[],
+    handlers: RelaySubscriptionHandlers,
+    options?: SubscribeOptions
+  ): RelaySubscription
   close(): void
 }
