@@ -10,7 +10,9 @@ import {
 import type {
   ForecastReport,
   LocationProvider,
+  ShortForecast,
   WeatherProvider,
+  WeeklySupplement,
 } from '@/ports/external-services.js'
 import type { Logger } from '@/ports/logger.js'
 
@@ -117,17 +119,26 @@ export function createWeatherCommands(
 export function formatForecast(report: ForecastReport): string {
   const lines = [`${report.locationTitle}の天気です！ (気象庁情報)`]
 
-  for (const forecast of report.shortForecasts) {
+  const pushShortForecast = (forecast: ShortForecast, probabilities: string) => {
     lines.push(
       `${format(forecast.date, 'yyyy-MM-dd')} ${forecast.minimumTemperature}/${
         forecast.maximumTemperature
       } ${forecast.weather}`,
-      `降水確率: ${forecast.precipitationProbabilities.join(' / ')}`
+      probabilities
     )
   }
-
-  if (report.shortForecastPoint !== null && report.shortForecasts.length > 0) {
+  const complete = report.shortForecasts.filter(({ weekly }) => weekly === undefined)
+  for (const forecast of complete) {
+    pushShortForecast(forecast, `降水確率: ${forecast.precipitationProbabilities.join(' / ')}`)
+  }
+  if (report.shortForecastPoint !== null && complete.length > 0) {
     lines.push(`気温は${report.shortForecastPoint}の予想です`)
+  }
+  // 地点の行は上の日の気温のこと。週間予報で補う日は、その行に区域と地点を書く
+  for (const forecast of report.shortForecasts) {
+    if (forecast.weekly !== undefined) {
+      pushShortForecast(forecast, formatWeeklySupplement(forecast.weekly))
+    }
   }
 
   if (report.shortForecasts.length > 0 && report.longForecasts.length > 0) {
@@ -150,6 +161,17 @@ export function formatForecast(report: ForecastReport): string {
   }
   if (report.overview !== null) lines.push('---------------', report.overview)
   return lines.join('\n')
+}
+
+function formatWeeklySupplement(weekly: WeeklySupplement): string {
+  const temperatures = `${weekly.minimumTemperature}/${weekly.maximumTemperature}`
+  const parts = [
+    weekly.precipitationProbability === '--'
+      ? []
+      : `${weekly.area}の降水確率 ${weekly.precipitationProbability}%`,
+    temperatures === '--/--' ? [] : `${weekly.point}の気温 ${temperatures}`,
+  ]
+  return `週間予報: ${parts.flat().join(' / ')}`
 }
 
 /** 聞かれた日の行だけにする。その日の予報がなければ全体を返す。 */
