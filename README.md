@@ -27,20 +27,23 @@ cp sample.env .env
 
 主なenvironment variable:
 
-| Key                  | 用途                   | 必須条件                            |
-| -------------------- | ---------------------- | ----------------------------------- |
-| `PRIVATE_KEY_HEX`    | BotのNostr秘密鍵       | 常に必須                            |
-| `RELAY_URL`          | 接続先relay            | 未指定時は `wss://yabu.me`          |
-| `ADMIN_HEX`          | rebootを許可する公開鍵 | rebootを使う場合                    |
-| `STATE_DB_FILE`      | state保存先（SQLite）  | 未指定時は `./memory.sqlite`        |
-| `MEMORY_FILE`        | 旧JSON state（取込元） | 未指定時は `./memory.json`          |
-| `STRFRY_EXEC_PATH`   | strfry executable      | relay統計を使う場合                 |
-| `REDIS_URL`          | Redis接続先            | passport／push設定を使う場合        |
-| `SEARCH_API_URL`     | note検索のservice      | 未指定時は `https://search.yabu.me` |
-| `BLOSSOM_SERVER_URL` | 画像を置くserver       | 未指定時は `https://yabu.me`        |
-| `HEALTHCHECK_URL`    | 定期healthcheck先      | 任意                                |
-| `SENTRY_URL`         | Sentry DSN             | 任意                                |
-| `TZ`                 | timezoneとcron基準     | 未指定時は `Asia/Tokyo`             |
+| Key                   | 用途                   | 必須条件                                                  |
+| --------------------- | ---------------------- | --------------------------------------------------------- |
+| `PRIVATE_KEY_HEX`     | BotのNostr秘密鍵       | 常に必須                                                  |
+| `RELAY_URL`           | 接続先relay            | 未指定時は `wss://yabu.me`                                |
+| `ADMIN_HEX`           | rebootを許可する公開鍵 | rebootを使う場合                                          |
+| `STATE_DB_FILE`       | state保存先（SQLite）  | 未指定時は `./memory.sqlite`                              |
+| `MEMORY_FILE`         | 旧JSON state（取込元） | 未指定時は `./memory.json`                                |
+| `FORGOTTEN_LIST_FILE` | 忘れた人の名簿         | 未指定時は `STATE_DB_FILE` と同じ場所の `forgotten.jsonl` |
+| `FORGOTTEN_LIST_KEY`  | 名簿に使う64桁のhex    | バックアップをとる場合                                    |
+| `BACKUP_KEPT_DAYS`    | バックアップを残す日数 | バックアップをとる場合                                    |
+| `STRFRY_EXEC_PATH`    | strfry executable      | relay統計を使う場合                                       |
+| `REDIS_URL`           | Redis接続先            | passport／push設定を使う場合                              |
+| `SEARCH_API_URL`      | note検索のservice      | 未指定時は `https://search.yabu.me`                       |
+| `BLOSSOM_SERVER_URL`  | 画像を置くserver       | 未指定時は `https://yabu.me`                              |
+| `HEALTHCHECK_URL`     | 定期healthcheck先      | 任意                                                      |
+| `SENTRY_URL`          | Sentry DSN             | 任意                                                      |
+| `TZ`                  | timezoneとcron基準     | 未指定時は `Asia/Tokyo`                                   |
 
 全項目は [sample.env](./sample.env) を参照してください。
 
@@ -151,6 +154,16 @@ INTEGRATION_TARGETS=http,relay pnpm run test:integration
 ## 利用者の記録
 
 `わたしのデータ` は、聞いた本人について覚えていることの種類と数を答えます。`わたしを忘れて はい` は、カウント、ログインボーナス、リマインダ、todo、メモ、番号とお知らせ済みの印、通知の設定、許可証を消します。待ち時間の記録は10分で消えます。公開された投稿とlogは残ります。
+`BACKUP_KEPT_DAYS` を設定すると、消したときの答えで、暗号化した控えにその日数まで残ることも伝えます。バックアップをとっているときだけ、実際に残す日数を設定してください。
+
+`FORGOTTEN_LIST_KEY` を設定すると、頼んだ人を `FORGOTTEN_LIST_FILE` に1行ずつ足します。書き終えてから記録を消し、書けなければ何も消しません。設定がなければ名簿を残さず、起動時に一度知らせます。
+
+```json
+{"h":"<公開鍵（小文字のhex 64桁の文字列）のHMAC-SHA256>","at":<頼んだ時刻のunix秒>}
+```
+
+鍵は `openssl rand -hex 32` で作り、`PRIVATE_KEY_HEX` とは別にしてください。変えると、それまでの行がだれのものか分からなくなります。名簿はstateと一緒にバックアップし、鍵は別の場所にも保管してください。
+
 取込元のJSON（`MEMORY_FILE`）とbackupは書き換えないので、要らなくなったものは手で消してください。
 
 利用者ごとの記録を持つ機能を足すときは、`PersonalDataSource`（`src/core/personal-data.ts`）を用意して `src/features/registry.ts` の `sources` に加えてください。

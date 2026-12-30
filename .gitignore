@@ -4,4 +4,5 @@ node_modules
 dist
 memory.json
 memory.sqlite*
+forgotten.jsonl
 .env

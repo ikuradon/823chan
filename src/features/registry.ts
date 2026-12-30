@@ -19,7 +19,10 @@ import { createCalendarCommands } from '@/features/calendar/commands.js'
 import { createChoiceCommands } from '@/features/choice/commands.js'
 import { createEntryCommands, entryPersonalData } from '@/features/entries/commands.js'
 import { createNostrIdCommands } from '@/features/nostr-id/commands.js'
-import { createPersonalDataCommands } from '@/features/personal-data/commands.js'
+import {
+  createPersonalDataCommands,
+  type PersonalDataDependencies,
+} from '@/features/personal-data/commands.js'
 import { createRelayStatsCommands } from '@/features/relay-stats/commands.js'
 import {
   createReminderCommands,
@@ -44,6 +47,7 @@ export interface CommandRegistryDependencies {
   relayQuery: RelayQuery
   botPublicKey: string
   holidays: HolidayCalendar
+  personalData?: Pick<PersonalDataDependencies, 'forgottenList' | 'backupKeptDays'>
   logger: Logger
 }
 
@@ -69,6 +73,7 @@ export function createCommandRegistry(
     ...createNostrIdCommands(),
     ...createCalendarCommands(dependencies.holidays),
     ...createPersonalDataCommands({
+      ...dependencies.personalData,
       logger: dependencies.logger,
       sources: personalDataSources(keyValueStore),
     }),
