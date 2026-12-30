@@ -1,5 +1,6 @@
 const MAX_MESSAGE_LENGTH = 300
 const MAX_CAUSES = 5
+const MAX_AGGREGATED = 10
 
 export interface SafeError {
   name: string
@@ -8,6 +9,8 @@ export interface SafeError {
   status?: number
   stack?: string
   cause?: SafeError
+  /** AggregateErrorの内訳。 */
+  errors?: SafeError[]
 }
 
 /**
@@ -24,6 +27,14 @@ export function toSafeError(error: Error, depth = 1): SafeError {
     ...(typeof status === 'number' ? { status } : {}),
     ...(error.stack === undefined ? {} : { stack: stackFrames(error.stack) }),
     ...(cause === undefined ? {} : { cause: toSafeError(cause, depth + 1) }),
+    ...(error instanceof AggregateError && depth < MAX_CAUSES
+      ? {
+          errors: error.errors
+            .filter((inner): inner is Error => inner instanceof Error)
+            .slice(0, MAX_AGGREGATED)
+            .map((inner) => toSafeError(inner, depth + 1)),
+        }
+      : {}),
   }
 }
 

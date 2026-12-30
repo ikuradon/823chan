@@ -6,6 +6,8 @@ import { TaskQueue } from '@/adapters/task-queue.js'
 import type { RelayQuery } from '@/ports/external-services.js'
 
 const COMMAND_TIMEOUT_MS = 60_000
+/** 終了を頼んでから、強制的に終わらせるまでの時間。 */
+const KILL_AFTER_MS = 5_000
 /** relayと同じdatabaseを読むので、同時に動かす数を抑える。 */
 const MAX_CONCURRENT_COMMANDS = 4
 /** `status` 1回（21件）と `info` 3回（51件）が重なっても待てる長さ。 */
@@ -25,46 +27,53 @@ export type CommandExecutor = (
  * strfryを実行し、標準出力を全て集める。
  * 前日分の全イベントのように大きな出力でも失敗しないよう、出力量の上限は設けない。
  */
-const defaultExecutor: CommandExecutor = (executable, arguments_) =>
-  new Promise((resolve, reject) => {
-    const child = spawn(executable, [...arguments_], { stdio: ['ignore', 'pipe', 'pipe'] })
-    const stdout: Buffer[] = []
-    let stderr = ''
-    const timer = setTimeout(() => {
-      child.kill('SIGTERM')
-      reject(new Error(`strfryが${COMMAND_TIMEOUT_MS}ms以内に終了しませんでした`))
-    }, COMMAND_TIMEOUT_MS)
+export const createExecutor =
+  (timeoutMs = COMMAND_TIMEOUT_MS, killAfterMs = KILL_AFTER_MS): CommandExecutor =>
+  (executable, arguments_) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(executable, [...arguments_], { stdio: ['ignore', 'pipe', 'pipe'] })
+      const stdout: Buffer[] = []
+      let stderr = ''
+      let timer = setTimeout(() => {
+        // 本当に終わるまで待ち、同時に動く数の上限を守る
+        child.once('exit', () => {
+          clearTimeout(timer)
+          reject(new Error(`strfryが${timeoutMs}ms以内に終了しませんでした`))
+        })
+        child.kill('SIGTERM')
+        timer = setTimeout(() => child.kill('SIGKILL'), killAfterMs)
+      }, timeoutMs)
 
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout.push(chunk)
-    })
-    child.stderr.on('data', (chunk: Buffer) => {
-      if (stderr.length < MAX_STDERR_LENGTH) {
-        stderr += chunk.toString('utf8')
-      }
-    })
-    child.once('error', (error) => {
-      clearTimeout(timer)
-      reject(error)
-    })
-    child.once('close', (code, signal) => {
-      clearTimeout(timer)
-      if (code === 0) {
-        resolve({ stdout: Buffer.concat(stdout).toString('utf8') })
-        return
-      }
-      reject(
-        new Error(
-          `strfryが失敗しました (code: ${code}, signal: ${signal}): ${stderr.slice(0, MAX_STDERR_LENGTH).trim()}`
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout.push(chunk)
+      })
+      child.stderr.on('data', (chunk: Buffer) => {
+        if (stderr.length < MAX_STDERR_LENGTH) {
+          stderr += chunk.toString('utf8')
+        }
+      })
+      child.once('error', (error) => {
+        clearTimeout(timer)
+        reject(error)
+      })
+      child.once('close', (code, signal) => {
+        clearTimeout(timer)
+        if (code === 0) {
+          resolve({ stdout: Buffer.concat(stdout).toString('utf8') })
+          return
+        }
+        reject(
+          new Error(
+            `strfryが失敗しました (code: ${code}, signal: ${signal}): ${stderr.slice(0, MAX_STDERR_LENGTH).trim()}`
+          )
         )
-      )
+      })
     })
-  })
 
 export class StrfryRelayQuery implements RelayQuery {
   constructor(
     private readonly executable: string,
-    private readonly execute: CommandExecutor = defaultExecutor,
+    private readonly execute: CommandExecutor = createExecutor(),
     private readonly queue = new TaskQueue({
       concurrency: MAX_CONCURRENT_COMMANDS,
       maxWaiting: MAX_WAITING_COMMANDS,

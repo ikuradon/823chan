@@ -78,7 +78,10 @@ function findError(details: unknown): Error | undefined {
     : undefined
 }
 
-function toReportedError({ name, message, code, status, stack, cause }: SafeError): Error {
+function toReportedError(safe: SafeError): Error {
+  const { name, message, code, status, stack } = safe
+  // Sentryはcauseだけをたどるので、内訳は最初の1つを送る
+  const cause = safe.cause ?? safe.errors?.[0]
   const labels = [code, status].filter(
     (label) => label !== undefined && !message.includes(`${label}`)
   )

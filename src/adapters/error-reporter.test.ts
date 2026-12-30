@@ -30,11 +30,20 @@ describe('errorの記録', () => {
       parseError = error
     }
     const wrapped = new Error('失敗', { cause })
-    const details = [requestError(), wrapped, parseError, { eventId: 'id', error: requestError() }]
+    const aggregate = new AggregateError([requestError()], 'まとめ')
+    assert.equal((toSafeDetails(aggregate) as { errors: unknown[] }).errors.length, 1)
+    const details = [
+      aggregate,
+      requestError(),
+      wrapped,
+      parseError,
+      { eventId: 'id', error: requestError() },
+    ]
     const safe = details.map(toSafeDetails)
 
     assert.doesNotMatch(JSON.stringify(safe), /利用者|secret-path/)
-    const [request, withCause, , nested] = safe as [
+    const [, request, withCause, , nested] = safe as [
+      unknown,
       Record<string, unknown>,
       { cause: Record<string, unknown> },
       unknown,

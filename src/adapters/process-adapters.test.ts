@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { Event } from 'nostr-tools/core'
 
-import { StrfryRelayQuery } from '@/adapters/strfry.js'
+import { createExecutor, StrfryRelayQuery } from '@/adapters/strfry.js'
 
 const event: Event = {
   id: 'event-id',
@@ -65,6 +65,28 @@ describe('StrfryRelayQuery', () => {
     assert.equal(started.indexOf('{"kinds":[7]}'), 4)
     const refused = (await others).filter(({ status }) => status === 'rejected')
     assert.equal(refused.length, 100 - 4 - 80)
+  })
+
+  it('時間内に終わらないprocessは、終了に応じなくても止めてから失敗にする', async () => {
+    const directory = mkdtempSync(join(tmpdir(), '823chan-strfry-'))
+    try {
+      const executable = join(directory, 'strfry')
+      const pidFile = join(directory, 'pid')
+      writeFileSync(
+        executable,
+        `#!/bin/sh\ntrap '' TERM\necho $$ > '${pidFile}'\nwhile :; do sleep 0.05; done\n`
+      )
+      chmodSync(executable, 0o755)
+
+      await assert.rejects(
+        createExecutor(1_000, 100)(executable, []),
+        /1000ms以内に終了しませんでした/
+      )
+      const pid = Number(readFileSync(pidFile, 'utf8'))
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 
   it('既定のexecutorは16 MiBを超えるscan出力も読み切る', async () => {
