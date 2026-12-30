@@ -62,7 +62,7 @@ export async function main(): Promise<void> {
       ...(keyValueStore === undefined ? {} : { keyValueStore }),
       adminHex: config.adminHex,
     },
-    currency: { rates: new CoinGeckoCurrencyRateProvider(http) },
+    currency: { rates: new CoinGeckoCurrencyRateProvider(http), logger },
     reminder: { logger },
     search: {
       calculator: new WorkerCalculator(),

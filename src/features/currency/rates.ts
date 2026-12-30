@@ -1,5 +1,6 @@
 import type { CommandContext } from '@/core/command.js'
 import type { CurrencyRateProvider } from '@/ports/external-services.js'
+import type { Logger } from '@/ports/logger.js'
 
 const CACHE_SECONDS = 10 * 60
 const RETRY_AFTER_FAILURE_SECONDS = 60
@@ -17,7 +18,7 @@ export type RateSource = (
 ) => Promise<ConversionRates | null>
 
 /** 聞かれたときだけ取得し、10分間は同じ値を使う。 */
-export function createRateSource(provider: CurrencyRateProvider): RateSource {
+export function createRateSource(provider: CurrencyRateProvider, logger: Logger): RateSource {
   let fetching: Promise<void> | undefined
   let failedAt = Number.NEGATIVE_INFINITY
 
@@ -36,8 +37,9 @@ export function createRateSource(provider: CurrencyRateProvider): RateSource {
               updateAt: clock.unixTime(),
             }
           },
-          () => {
+          (error: unknown) => {
             failedAt = clock.unixTime()
+            logger.error('為替rateの取得に失敗しました', describeFailure(error))
           }
         )
         .finally(() => {
@@ -52,6 +54,19 @@ export function createRateSource(provider: CurrencyRateProvider): RateSource {
       ? { updateAt, btc2usd, btc2jpy, usd2jpy: btc2jpy / btc2usd }
       : null
   }
+}
+
+/** 通信の失敗はcodeとstatusだけにし、要求先などは記録しない。応答の形の問題は、その文を残す。 */
+function describeFailure(error: unknown): Error {
+  const { code, status } = Object(error) as { code?: unknown; status?: unknown }
+  const parts = [
+    typeof code === 'string' ? `code: ${code}` : [],
+    typeof status === 'number' ? `status: ${status}` : [],
+  ].flat()
+  if (parts.length > 0) {
+    return new Error(parts.join(', '))
+  }
+  return new Error(error instanceof Error ? error.message : '不明なerror')
 }
 
 function hasRates(rates: { updateAt: number; btc2usd: number; btc2jpy: number }): boolean {

@@ -60,6 +60,28 @@ describe('通貨換算command', () => {
     assert.equal(calls(), 2)
   })
 
+  it('取得の失敗をlogに残す。通信の失敗はcodeとstatusだけにする', async () => {
+    const { ask, errors, fail, wait } = harness()
+    const failures = [
+      Object.assign(new Error('GET https://api.example/path failed'), {
+        code: 'ERR_BAD_REQUEST',
+        status: 429,
+      }),
+      Object.assign(new Error('getaddrinfo ENOTFOUND api.example'), { code: 'ENOTFOUND' }),
+      new Error('currency API responseにrates.usdがありません'),
+    ]
+    for (const failure of failures) {
+      fail(true, failure)
+      await Promise.all([ask('satconv 1'), ask('satconv 1')])
+      wait(60)
+    }
+    assert.deepEqual(errors, [
+      '為替rateの取得に失敗しました code: ERR_BAD_REQUEST, status: 429',
+      '為替rateの取得に失敗しました code: ENOTFOUND',
+      '為替rateの取得に失敗しました currency API responseにrates.usdがありません',
+    ])
+  })
+
   it('取得に失敗したら前の値を使い、なければ失敗と答える。1分は取り直さない', async () => {
     const without = harness()
     without.fail(true)
@@ -84,19 +106,27 @@ function harness(currencyData?: CurrencyData) {
   let now = START
   let calls = 0
   let failing = false
+  let failure = new Error('unavailable')
+  const errors: string[] = []
   const commands = createCurrencyCommands({
+    logger: {
+      info: () => undefined,
+      error: (message, error) => errors.push(`${message} ${(error as Error).message}`),
+    },
     rates: {
       getRates: async () => {
         calls += 1
-        if (failing) throw new Error('unavailable')
+        if (failing) throw failure
         return RATES
       },
     },
   })
   return {
     calls: () => calls,
-    fail: (value: boolean) => {
+    errors,
+    fail: (value: boolean, error = failure) => {
       failing = value
+      failure = error
     },
     wait: (seconds: number) => {
       now += seconds
