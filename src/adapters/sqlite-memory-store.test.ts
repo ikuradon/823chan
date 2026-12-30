@@ -8,7 +8,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, it } from 'node:test'
 
 import { SqliteMemoryStore } from '@/adapters/sqlite-memory-store.js'
-import { type BotState, createDefaultSystemState, createDefaultUserState } from '@/core/state.js'
+import {
+  type BotState,
+  createDefaultSystemState,
+  createDefaultUserState,
+  hasUserRecord,
+} from '@/core/state.js'
 
 const legacyFixture = fileURLToPath(new URL('fixtures/legacy-memory.json', import.meta.url))
 
@@ -78,6 +83,41 @@ describe('SqliteMemoryStore', () => {
     assert.deepEqual(openStore(file).load(), state)
   })
 
+  it('記録のない利用者は保存せず、待ち時間の残る利用者は保存する', () => {
+    const file = join(temporaryDirectory(), 'memory.sqlite')
+    const now = Math.floor(Date.now() / 1_000)
+    const user = createDefaultUserState()
+    const store = openStore(file)
+    const state = store.load()
+    state.users = new Map([
+      ['empty', user],
+      ['expired', { ...user, infoTimer: now - 600, failedTimer: now - 300 }],
+      ['info', { ...user, infoTimer: now - 500 }],
+      ['failed', { ...user, failedTimer: now - 200 }],
+      ['counter', { ...user, counter: 1 }],
+    ])
+    store.save(state)
+    store.close()
+    assert.deepEqual([...openStore(file).load().users.keys()], ['info', 'failed', 'counter'])
+  })
+
+  it('答え終えたeventの記録を保存し、読めない記録は空にする', () => {
+    const file = join(temporaryDirectory(), 'memory.sqlite')
+    const store = openStore(file)
+    const state = store.load()
+    state.system.handledEvents = [{ key: 'event', createdAt: 5 }]
+    store.save(state)
+    store.close()
+    const reopened = openStore(file)
+    assert.deepEqual(reopened.load(), state)
+    reopened.close()
+
+    const database = new DatabaseSync(file)
+    database.exec("UPDATE meta SET value = '{' WHERE key = 'handled_events'")
+    database.close()
+    assert.deepEqual(openStore(file).load().system.handledEvents, [])
+  })
+
   it('JSONを一度だけ取り込み、二回目以降は再取り込みしない', () => {
     const directory = temporaryDirectory()
     const databaseFile = join(directory, 'memory.sqlite')
@@ -118,7 +158,16 @@ describe('SqliteMemoryStore', () => {
     assertLegacyFixtureState(reloaded)
     restarted.save(reloaded)
     restarted.close()
-    assertLegacyFixtureState(openStore(databaseFile).load())
+
+    // 保存し直しても、記録のある利用者とそのほかのstateは変わらない
+    const saved = openStore(databaseFile).load()
+    const now = Math.floor(Date.now() / 1_000)
+    assert.deepEqual(saved.system, imported.system)
+    assert.deepEqual(
+      saved.users,
+      new Map([...imported.users].filter(([, user]) => hasUserRecord(user, now)))
+    )
+    assert.equal(saved.users.size, 8)
   })
 
   it('末尾に空白のあるJSONのpathを原文のまま読む', () => {
@@ -176,7 +225,7 @@ describe('SqliteMemoryStore', () => {
     const next = writer.load()
     next.system.statusTimer = 99
     next.users.set('kept', { ...createDefaultUserState(), counter: 2 })
-    next.users.set('boom', createDefaultUserState())
+    next.users.set('boom', { ...createDefaultUserState(), counter: 1 })
     assert.throws(() => writer.save(next), /injected failure/)
     writer.close()
 

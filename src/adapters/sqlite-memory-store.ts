@@ -6,6 +6,7 @@ import { parseLegacyMemory } from '@/adapters/file-memory-store.js'
 import {
   type BotState,
   createDefaultSystemState,
+  hasUserRecord,
   normalizeSystemState,
   normalizeUserState,
   type Reminder,
@@ -132,7 +133,11 @@ export class SqliteMemoryStore implements MemoryStore {
   }
 
   save(state: BotState): void {
-    this.write(state)
+    const now = Math.floor(Date.now() / 1_000)
+    this.write({
+      ...state,
+      users: new Map([...state.users].filter(([, user]) => hasUserRecord(user, now))),
+    })
   }
 
   close(): void {

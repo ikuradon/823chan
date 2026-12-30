@@ -83,6 +83,19 @@ export function createDefaultUserState(): UserState {
   }
 }
 
+export const INFO_COOLDOWN_SECONDS = 10 * 60
+export const UNKNOWN_COMMAND_COOLDOWN_SECONDS = 5 * 60
+
+/** 既定値と同じ意味しか持たないstateは、保存しなくてよい。 */
+export function hasUserRecord(user: UserState, now: number): boolean {
+  return (
+    user.counter !== 0 ||
+    user.loginBonus !== undefined ||
+    now - user.infoTimer < INFO_COOLDOWN_SECONDS ||
+    now - user.failedTimer < UNKNOWN_COMMAND_COOLDOWN_SECONDS
+  )
+}
+
 export function normalizeSystemState(value: unknown): SystemState {
   const defaults = createDefaultSystemState()
   const record = asRecord(value)

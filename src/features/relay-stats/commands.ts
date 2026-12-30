@@ -5,6 +5,7 @@ import * as nip19 from 'nostr-tools/nip19'
 import { verifyEvent } from 'nostr-tools/pure'
 
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
+import { INFO_COOLDOWN_SECONDS } from '@/core/state.js'
 import { greetingMessage } from '@/features/basic/commands.js'
 import { ServiceBusyError, type RelayQuery } from '@/ports/external-services.js'
 
@@ -36,11 +37,10 @@ export function createRelayStatsCommands(relayQuery: RelayQuery): CommandDefinit
       },
       match: regexMatch(/(\binfo\b|情報)/i),
       handle: async (context) => {
-        const cooldownSeconds = 10 * 60
         const elapsed = context.clock.unixTime() - context.user.infoTimer
-        if (elapsed < cooldownSeconds) {
+        if (elapsed < INFO_COOLDOWN_SECONDS) {
           await context.reply(
-            `しばらく経ってからもう一度実行してください…\ncooldown: ${cooldownSeconds - elapsed}`
+            `しばらく経ってからもう一度実行してください…\ncooldown: ${INFO_COOLDOWN_SECONDS - elapsed}`
           )
           return 'handled'
         }
