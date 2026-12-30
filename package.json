@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@noble/hashes": "^2.0.1",
-    "@sentry/node": "^10.32.1",
+    "@sentry/node": "^10.78.3",
     "axios": "^1.23.0",
     "chrono-node": "^2.9.0",
     "date-fns": "^4.1.0",
