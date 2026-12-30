@@ -90,6 +90,7 @@ describe('feature pure functions', () => {
       id: eventId,
       pubkey: 'owner',
       kind: 1,
+      content: '',
       tags: [],
     }
 
@@ -110,7 +111,7 @@ describe('feature pure functions', () => {
   })
 
   it('長い文のreminderも、初めの部分から日時を読む', () => {
-    const target = { id: '00'.repeat(32), pubkey: 'owner', kind: 1, tags: [] }
+    const target = { id: '00'.repeat(32), pubkey: 'owner', kind: 1, content: '', tags: [] }
     const now = new Date('2026-07-25T00:00:00+09:00')
     const startedAt = performance.now()
     const long = executeReminderCommand(

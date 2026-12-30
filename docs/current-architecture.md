@@ -38,6 +38,9 @@ importしただけではBotの起動、network接続、file writeを行わない
 - `command.ts`: `CommandDefinition`、typed match、`CommandContext`
 - `dispatcher.ts`: registry順序と `runWhenAlreadyHandled` の適用
 - `state.ts`: `BotState` とlegacy dataのnormalize
+- `note-text.ts`: 全角と半角、呼びかけの除去、秘密鍵の見分け
+- `plain-text.ts`: 人が書いた短い文から、link・引用・hashtag・見えない文字を除く
+- `personal-data.ts`: 利用者ごとの記録を、数えたり消したりするための形
 - `clock.ts`、`random.ts`: 時刻と乱数の差し替え境界
 - `safe-error.ts`: logとSentryに残してよいerrorの項目だけを取り出す
 
@@ -47,12 +50,16 @@ importしただけではBotの起動、network接続、file writeを行わない
 
 - `basic`: ping、dice、reaction、count、login bonus、time、help、unknown
 - `currency`: 通貨parse、rateの取得と使い回し、換算、message
-- `reminder`: 登録、一覧、削除。答える前に保存し、1人20件・全体2000件・文は200文字まで受け付ける
+- `reminder`: 登録、一覧、削除。答える前に保存し、1人20件・全体2000件・文は200文字まで受け付ける。`japanese-time.ts` が日本語の日時を読み（文の形を読む部分と、今の時刻から日時にする部分に分ける）、読めなければ `time.ts` がchronoで英語を読む
+- `choice`: 選んで、順番
+- `nostr-id`: NostrのIDに書いてあることの読み取り。リレーには接続しない
+- `calendar`: 次の祝日、祝日までの日数
+- `personal-data`: わたしのデータ、わたしを忘れて。stateの記録を消して保存してから、Redisの記録を消す
 - `weather`: location、forecast、map、himawari、radarのmessage
 - `search`: calculator command、note検索
-- `relay-stats`: info、status（結果を10分間共有）、ranking、載せる名前の整形
+- `relay-stats`: info、status（結果を10分間共有）、ranking、載せる名前
 - `access`: passport、push設定、reboot
-- `registry.ts`: 27 commandの実行順
+- `registry.ts`: 33 commandの実行順と、`PersonalDataSource` の一覧
 
 commandはconcrete `axios`、`Redis`、`fs`、`child_process`、`Relay` をimportしない。必要なI/Oはfactory引数としてportを受け取る。
 
@@ -81,7 +88,7 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 - `expression-calculator.ts`: tokenize、式parse、任意精度decimal計算。`worker-calculator.ts` が別threadで動かし、1秒で打ち切る
 - `redis.ts`: optional service。つながらないときは3秒以内に失敗させる
 - `error-reporter.ts`: 記録したerrorをSentryへ送る。要求の中身とURLのpathは送らない
-- `http/*`: external API responseのvalidationとDTO変換。`http/argus-search.ts` はsearch.yabu.me（Argus）のnote検索で、rate limitと拒否理由を `NoteSearchResult` に変換する。`http/image-host.ts` はBlossom serverへの画像upload。`http/jma-weather.ts` は気象庁の予報・天気図・雨雲・ひまわり（dataの読み方は [jma-data.md](./jma-data.md)）、`http/tile-map.ts` は地図tileの合成
+- `http/*`: external API responseのvalidationとDTO変換。`http/argus-search.ts` はsearch.yabu.me（Argus）のnote検索で、rate limitと拒否理由を `NoteSearchResult` に変換する。`http/image-host.ts` はBlossom serverへの画像upload。`http/jma-weather.ts` は気象庁の予報・天気図・雨雲・ひまわり（dataの読み方は [jma-data.md](./jma-data.md)）、`http/tile-map.ts` は地図tileの合成。`http/holidays.ts` は内閣府の祝日一覧（Shift_JISのcsv）で、取得できなければ `src/data/holidays.ts` の控えを使う
 
 外部responseはadapter境界で `unknown` として受け、必要なfieldを検証する。
 

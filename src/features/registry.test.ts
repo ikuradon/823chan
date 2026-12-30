@@ -40,6 +40,8 @@ describe('command registry', () => {
       count: async () => 0,
       metadata: async () => null,
     },
+    holidays: { getHolidays: async () => [] },
+    logger: { info: () => undefined, error: () => undefined },
   })
 
   it('現行command順を名前付き定義で維持する', () => {
@@ -72,6 +74,12 @@ describe('command registry', () => {
         'relay-status',
         'push-settings',
         'reboot',
+        'choose',
+        'order',
+        'nostr-id',
+        'holiday',
+        'personal-data',
+        'forget-me',
         'help',
       ]
     )
@@ -126,6 +134,22 @@ describe('command registry', () => {
       ['push note on', ['push-settings']],
       ['再起動', ['reboot']],
       ['ヘルプ', ['help']],
+      ['10分後に教えて ラーメン', ['reminder']],
+      ['明日の7時に知らせて！', ['reminder']],
+      ['10分後に教えて もらい物を返す', ['reminder']],
+      ['選んで ラーメン カレー', ['choose']],
+      ['@やぶみちゃん 選んで\nラーメン\nカレー', ['choose']],
+      ['順番 A、B、C', ['order']],
+      [`これなに nostr:note1${'q'.repeat(58)}`, ['nostr-id']],
+      ['unixtime 1798636800', ['unix-time']],
+      ['次の祝日', ['holiday']],
+      ['次の祝日はいつ？', ['holiday']],
+      ['GWまであと何日', ['holiday']],
+      ['やぶみちゃん、こどもの日まで何日？', ['holiday']],
+      ['わたしのデータ', ['personal-data']],
+      ['私のデータを教えて！', ['personal-data']],
+      ['わたしを忘れて', ['forget-me']],
+      ['わたしを忘れて はい', ['forget-me']],
     ]
 
     for (const [content, expectedNames] of cases) {
@@ -136,6 +160,103 @@ describe('command registry', () => {
         expectedNames,
         content
       )
+    }
+  })
+
+  it('会話の中の似た言葉には、新しいcommandは反応しない', () => {
+    const added = [
+      'reminder',
+      'choose',
+      'order',
+      'nostr-id',
+      'holiday',
+      'personal-data',
+      'forget-me',
+    ]
+    for (const content of [
+      '好きなの選んで',
+      '選んで',
+      '選んで！',
+      '選んでくれてありがとう',
+      '選んで よかった',
+      'どれか選んで ラーメンとか',
+      '順番',
+      '順番待ち',
+      '順番 守って',
+      '順番に並んで',
+      'これなに？',
+      'これなに',
+      'これなに？ すごい',
+      'これ何 https://example.com/note1',
+      `nostr:note1${'q'.repeat(58)} これ見て`,
+      '祝日だ',
+      '祝日がほしい',
+      '次の祝日は旅行に行く',
+      '次の祝日まで働く',
+      'GWまであと何日だっけって聞かれた',
+      '給料日まであと何日',
+      '誕生日まであと何日',
+      'GW楽しみ',
+      'わたしのデータが消えた',
+      'あなたのデータ',
+      'nostr:npub1qqqqqqqq のデータ',
+      'データ',
+      'わたしを忘れてください、さようなら',
+      'わたしを忘れないで',
+      '傘を忘れて はい',
+      '教えて',
+      '明日教えて',
+      'あとで教えて',
+      '来週教えて',
+      '明日の天気を教えて',
+      '10分後に教えてもらった',
+      '10分後に出る',
+      '7時に起きた',
+      '7時に集合ね、場所は教えて',
+      '3日に教えてくれた',
+      'それは10分後に教えて',
+      'リマインドして',
+      '8時に起こして もらった',
+      '1週間後に通知',
+      '3日後に通知です。',
+      '明日の7時に起こしてくれ、と言われた',
+      '@ともだち 10分後に教えて',
+      '45分に教えて',
+      '選んで よかった です',
+      '順番 が 大事',
+    ]) {
+      const names = commands.filter((command) => command.match(content)).map(({ name }) => name)
+      assert.deepEqual(
+        names.filter((name) => added.includes(name)),
+        [],
+        content
+      )
+    }
+  })
+
+  it('長い文でも、すぐに見分け終える', () => {
+    const heads = ['', 'a', 'remind ', 'わたしを忘れて', 'わたしのデータ', '選んで', '順番 ']
+    heads.push('これなに', '次の祝日', 'GWまであと', 'unixtime ', '明日の7時に', '10分後に教えて')
+    for (const head of heads) {
+      for (const filler of [
+        ' ',
+        '\n',
+        '。',
+        '、',
+        '1',
+        'に',
+        '一',
+        ' a',
+        'npub1qqqqqq',
+        '@a ',
+        '823 ',
+      ]) {
+        const content = `${head}${filler.repeat(Math.floor(64_000 / filler.length))}x`
+        const started = performance.now()
+        for (const command of commands) command.match(content)
+        const elapsed = performance.now() - started
+        assert.ok(elapsed < 1_000, `${head}${filler}: ${elapsed}ms`)
+      }
     }
   })
 })

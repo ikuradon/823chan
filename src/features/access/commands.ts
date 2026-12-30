@@ -1,6 +1,7 @@
 import { addDays, format } from 'date-fns'
 
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
+import type { PersonalDataSource } from '@/core/personal-data.js'
 import type { KeyValueStore } from '@/ports/external-services.js'
 
 export interface AccessCommandDependencies {
@@ -18,6 +19,7 @@ export function createAccessCommands(dependencies: AccessCommandDependencies): C
     defineCommand({
       name: 'passport',
       help: {
+        group: 'あなたの設定と記録',
         usage: 'passport|許可証|パス',
         description: '国外から書き込むための許可証を発行します！',
       },
@@ -26,7 +28,7 @@ export function createAccessCommands(dependencies: AccessCommandDependencies): C
         let message = '正しく処理できませんでした…'
         if (dependencies.keyValueStore !== undefined) {
           const { keyValueStore } = dependencies
-          const key = `passport-${context.event.pubkey}`
+          const key = passportKey(context.event.pubkey)
           const now = context.clock.now()
           let expiresAt = addDays(now, 7).getTime()
           try {
@@ -52,6 +54,7 @@ export function createAccessCommands(dependencies: AccessCommandDependencies): C
     defineCommand({
       name: 'push-settings',
       help: {
+        group: 'あなたの設定と記録',
         usage: 'push (note|dm|channel|zap) (enable|disable)',
         description: 'やぶみ通知の設定を変更します！',
       },
@@ -75,7 +78,7 @@ export function createAccessCommands(dependencies: AccessCommandDependencies): C
           const { eventKind, label } = pushKindDetails(match.kind)
           // 利用者が選んだ設定なので、期限はつけない
           await dependencies.keyValueStore.set(
-            `push-${context.event.pubkey}-${eventKind}`,
+            pushKey(context.event.pubkey, eventKind),
             Number(enabled)
           )
           await context.reply(
@@ -101,6 +104,40 @@ export function createAccessCommands(dependencies: AccessCommandDependencies): C
       },
     }),
   ]
+}
+
+const PUSH_EVENT_KINDS = [1, 4, 42, 9735]
+
+function passportKey(pubkey: string): string {
+  return `passport-${pubkey}`
+}
+
+function pushKey(pubkey: string, eventKind: number): string {
+  return `push-${pubkey}-${eventKind}`
+}
+
+export function createAccessPersonalData(keyValueStore: KeyValueStore): PersonalDataSource {
+  return {
+    labels: ['通知の設定', '許可証'],
+    notice: '許可証も終わるので、国外からは書き込めなくなります…',
+    describe: async ({ event: { pubkey } }) => {
+      const [passport, ...settings] = await Promise.all(
+        [passportKey(pubkey), ...PUSH_EVENT_KINDS.map((kind) => pushKey(pubkey, kind))].map((key) =>
+          keyValueStore.get(key)
+        )
+      )
+      const count = settings.filter((setting) => setting !== null).length
+      return [
+        ...(count === 0 ? [] : [`通知の設定 ${count}つ`]),
+        ...(passport === null ? [] : ['許可証']),
+      ]
+    },
+    eraseExternal: ({ event: { pubkey } }) =>
+      keyValueStore.delete([
+        passportKey(pubkey),
+        ...PUSH_EVENT_KINDS.map((kind) => pushKey(pubkey, kind)),
+      ]),
+  }
 }
 
 export function parseBoolean(input: string | number): boolean {

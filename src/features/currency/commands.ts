@@ -23,6 +23,7 @@ export function createCurrencyCommands(
     defineCommand({
       name: 'fiat-conversion',
       help: {
+        group: 'しらべる',
         usage: 'fiatconv (sat|btc|jpy|usd) <金額>',
         description: '通貨変換をします！(Powered by CoinGecko)',
       },

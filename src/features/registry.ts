@@ -1,14 +1,27 @@
 import type { CommandDefinition } from '@/core/command.js'
-import { createAccessCommands, type AccessCommandDependencies } from '@/features/access/commands.js'
-import { createBasicCommands, type BasicCommandDependencies } from '@/features/basic/commands.js'
+import {
+  createAccessCommands,
+  createAccessPersonalData,
+  type AccessCommandDependencies,
+} from '@/features/access/commands.js'
+import {
+  basicPersonalData,
+  createBasicCommands,
+  type BasicCommandDependencies,
+} from '@/features/basic/commands.js'
 import { createHelpCommand } from '@/features/basic/help.js'
 import {
   createCurrencyCommands,
   type CurrencyCommandDependencies,
 } from '@/features/currency/commands.js'
+import { createCalendarCommands } from '@/features/calendar/commands.js'
+import { createChoiceCommands } from '@/features/choice/commands.js'
+import { createNostrIdCommands } from '@/features/nostr-id/commands.js'
+import { createPersonalDataCommands } from '@/features/personal-data/commands.js'
 import { createRelayStatsCommands } from '@/features/relay-stats/commands.js'
 import {
   createReminderCommands,
+  reminderPersonalData,
   type ReminderCommandDependencies,
 } from '@/features/reminder/commands.js'
 import { createSearchCommands, type SearchCommandDependencies } from '@/features/search/commands.js'
@@ -16,7 +29,8 @@ import {
   createWeatherCommands,
   type WeatherCommandDependencies,
 } from '@/features/weather/commands.js'
-import type { RelayQuery } from '@/ports/external-services.js'
+import type { HolidayCalendar, RelayQuery } from '@/ports/external-services.js'
+import type { Logger } from '@/ports/logger.js'
 
 export interface CommandRegistryDependencies {
   basic: BasicCommandDependencies
@@ -26,11 +40,14 @@ export interface CommandRegistryDependencies {
   search: SearchCommandDependencies
   weather: WeatherCommandDependencies
   relayQuery: RelayQuery
+  holidays: HolidayCalendar
+  logger: Logger
 }
 
 export function createCommandRegistry(
   dependencies: CommandRegistryDependencies
 ): CommandDefinition[] {
+  const { keyValueStore } = dependencies.access
   const searchCommands = createSearchCommands(dependencies.search)
   const accessCommands = createAccessCommands(dependencies.access)
   const commands: CommandDefinition[] = [
@@ -44,6 +61,17 @@ export function createCommandRegistry(
     ...createRelayStatsCommands(dependencies.relayQuery),
     requiredCommand(accessCommands, 'push-settings'),
     requiredCommand(accessCommands, 'reboot'),
+    ...createChoiceCommands(),
+    ...createNostrIdCommands(),
+    ...createCalendarCommands(dependencies.holidays),
+    ...createPersonalDataCommands({
+      logger: dependencies.logger,
+      sources: [
+        basicPersonalData,
+        reminderPersonalData,
+        ...(keyValueStore === undefined ? [] : [createAccessPersonalData(keyValueStore)]),
+      ],
+    }),
   ]
   commands.push(createHelpCommand(() => commands))
   return commands
