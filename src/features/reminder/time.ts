@@ -3,7 +3,7 @@ import { format } from 'date-fns'
 
 import { toHalfWidth, withoutCalls, withoutPeople } from '@/core/note-text.js'
 import {
-  mayContinueTime,
+  continuesTime,
   readTimePhrase,
   resolveTimePhrase,
   type TimeReading,
@@ -23,7 +23,7 @@ export interface ReminderRequest {
 }
 
 const ENGLISH_TIME =
-  /(?<![a-z])(?:a\.?m|p\.?m|at|on|in|next|this|today|tonight|tomorrow|noon|midnight|morning|afternoon|evening|night|(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)(?![a-z])/i
+  /(?<![a-z])(?:a\.?m|p\.?m|at|on|in|next|this|today|tonight|tomorrow|noon|midnight|morning|afternoon|evening|night|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])/i
 
 /** 「<日時>!!!<文>」か「<日時> <文>」を読む。日時を確かに読めたときだけ `ok` にする。 */
 export function readReminderRequest(command: string, now: Date): ReminderRequest {
@@ -48,7 +48,7 @@ export function readReminderRequest(command: string, now: Date): ReminderRequest
   const rest = halfWidth.slice(english.length)
   // 英語のあとに日本語の日時が続くときは、英語だけを読むことはしない
   const reading =
-    (isEnglish || rest === '') && !mayContinueTime(rest) ? readEnglish(english, now) : undefined
+    (isEnglish || rest === '') && !continuesTime(rest) ? readEnglish(english, now) : undefined
   return { reading: reading ?? unreadable(halfWidth), content: written ?? '' }
 }
 

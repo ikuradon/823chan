@@ -102,7 +102,7 @@ const END_OF_MONTH = /^(?:(再来月|来月|今月)の?|月)末/
 const JOINT = '[の、,に\\s]{0,3}'
 const CLOCKS: readonly RegExp[] = [
   // 7時半、午後3時15分、7時30
-  new RegExp(`^(${PERIODS})?${JOINT}(${NUMBER})(?:時|じ)\\s?(?:(半)|(${NUMBER})分?)`),
+  new RegExp(`^(${PERIODS})?${JOINT}(${NUMBER})(?:時|じ)\\s?(?:(半)|(?!十分[にな])(${NUMBER})分?)`),
   new RegExp(`^(${PERIODS})?${JOINT}(${NUMBER})(?:時|じ)`),
   new RegExp(`^(${PERIODS})?${JOINT}(\\d{1,2})(:)(\\d{2})(?!:?\\d)`),
   /^()(正午)/,
@@ -122,22 +122,43 @@ const VERB =
   '(?:教えて|おしえて|(?:お)?知らせ(?:て|して)|しらせて|リマインド(?:して)?|通知して|呼んで|よんで|起こして|おこして|声を?かけて)' +
   '(?:ほしい|欲しい|もらえますか|ください|下さい|くれますか|くれる|くれ|ちょうだい|頂戴)?(?:です|な|ね|よ)?'
 const ASKED = new RegExp(
-  `^(?:に|になったら)?[\\s、,]{0,3}${VERB}(?=$|[\\s、。,.!?])(?![\\s、,]*(?:もら|くれた|と[言い]))`
+  `^(?:に|になったら)?[\\s、,]{0,3}${VERB}(?=$|[\\s、。,.!?])(?![\\s、,]*(?:もら(?:っ|え|いま)|くれた|と(?:言|いわ|いっ|いう)))`
 )
 const ASKED_AT_END = new RegExp(`(?:を|って|と|のこと)?${VERB}[。!?\\s]*$`)
 
-const CLOCK_WORD = `${NUMBER}\\s?[時じ](?!間)|\\d:\\d\\d|正午|午[前後]`
-const DAY_NAME = `${Object.keys(DAY_WORDS).join('|')}|[日月火水木金土]曜|${NUMBER}(?:月|/)${NUMBER}|${NUMBER}日`
-const STARTS_WITH_TIME = new RegExp(
-  `^(?:の|\\d|${CLOCK_WORD}|${DAY_NAME}|${NUMBER}\\s?分|[今来]週|[今来]月|(?:${PERIODS})(?:$|[のに、,\\s\\d]))`
-)
-const HAS_CLOCK = new RegExp(CLOCK_WORD)
-const ENDS_WITH_DAY = new RegExp(`[\\s、,](?:${DAY_NAME})日?$`)
+const ABOUT = 'ごろ|ころ|頃|くらい|ぐらい|ちょうど|ぴったり|きっかり'
+const STARTS_ABOUT = new RegExp(`^(?:${ABOUT})`)
+/** 言葉の切れ目。「今日の日記」「朝ごはん」の「今日」「朝」は、日時の続きではない。 */
+const END = `(?=$|[\\s、,)\\d]|に|ね|よ|だ(?!い)|です|${ABOUT}|イチ|いち)`
+const DAY_NAME =
+  '(?:(?:次|今度|今週|再?来週|今月|再?来月|来年)の?\\s?)?' +
+  `(?:${Object.keys(DAY_WORDS).join('|')}|[日月火水木金土]曜日?|${NUMBER}(?:月|/)${NUMBER}日?|${NUMBER}日|翌日|翌朝|前日|週末|月末)`
+const CONTINUES = {
+  clock: new RegExp(`${NUMBER}\\s?[時じ](?!間)|\\d:\\d\\d|正午|午[前後]`),
+  /** 時刻、「30分」、「pm」で始まるもの。 */
+  start: new RegExp(
+    `^の?\\s?(?:${NUMBER}\\s?(?:[時じ](?!間)|分)|\\d:\\d\\d|正午|午[前後]|[ap]\\.?m(?![a-z]))`,
+    'i'
+  ),
+  /** 切れ目のあとの「金曜」「明日の朝」「夕方」。 */
+  day: new RegExp(
+    `(?:^|[\\s、,(])の?(?:(?:${DAY_NAME}の?)?(?:${PERIODS})${END}|${DAY_NAME}${END}|[日月火水木金土]\\))`
+  ),
+  before: new RegExp(`(?:${NUMBER}|半)\\s?(?:分|時間|日|週間)前(?=$|に|から|\\s)`),
+}
 
-/** 日時の続きかもしれない言葉で始まるか、時刻を含む文。知らせる文とは決められない。 */
-export function mayContinueTime(text: string): boolean {
-  const start = toHalfWidth(text).trim().slice(0, MAX_LENGTH)
-  return STARTS_WITH_TIME.test(start) || HAS_CLOCK.test(start)
+/**
+ * 日時の続きに見える文か。読んだ日時が思い違いのおそれがあるので、知らせる文とは決めない。
+ * 時刻まで読めているとき（`hasClock`）は、離れたところにある時刻は知らせる文のものとみなす。
+ */
+export function continuesTime(text: string, hasClock = false): boolean {
+  const part = toHalfWidth(text).trim().slice(0, MAX_LENGTH)
+  return (
+    CONTINUES.start.test(part) ||
+    CONTINUES.day.test(part) ||
+    CONTINUES.before.test(part) ||
+    (!hasClock && CONTINUES.clock.test(part))
+  )
 }
 
 /**
@@ -186,7 +207,10 @@ function readAmounts(source: string, text: string, start: number): TimePhrase | 
 
   const after = AFTER.exec(text.slice(position, position + 10))?.[0].length ?? 0
   // 「45分に」は、45分後ではなく何時かの45分のこと
-  if (after === 0 && (needsAfter || text[position] === 'に')) return undefined
+  const next = text.slice(position, position + 5)
+  if (after === 0 && (needsAfter || next.startsWith('に') || STARTS_ABOUT.test(next))) {
+    return undefined
+  }
   position += after
   // 「3日後の9時」。時間や分があるときは、時刻をつけない
   if (after > 0 && amounts.every(({ unit }) => !['minute', 'second'].includes(unit))) {
@@ -297,9 +321,7 @@ function readTail(
   position: number,
   found: 'length' | 'day' | 'clock'
 ): { text: string; asked: boolean } | undefined {
-  const about = /^(?:ごろ|ころ|頃|くらい|ぐらい|ちょうど|ぴったり|きっかり)/.exec(
-    text.slice(position, position + 5)
-  )
+  const about = STARTS_ABOUT.exec(text.slice(position, position + 5))
   const start = position + (about?.[0].length ?? 0)
   const rest = text.slice(start)
   if (/^[\s。!?]*$/.test(rest)) return { text: '', asked: false }
@@ -313,16 +335,13 @@ function readTail(
       : asked[0].length + /^[\s、。,.!?]*/.exec(rest.slice(asked[0].length))![0].length
   const end = asked === null ? (ASKED_AT_END.exec(rest.slice(-60))?.[0].length ?? 0) : 0
   const following = rest.slice(skipped, Math.max(skipped, rest.length - end)).trim()
-  // 続きも日時らしいときは、読んだ日時が思い違いのおそれがある。「10分後」だけは、続きがあっても変わらない
-  if (found !== 'length' || /^\S{1,5}分前/.test(following)) {
-    const beginning = following.slice(0, MAX_LENGTH)
-    if (
-      STARTS_WITH_TIME.test(beginning) ||
-      (found === 'day' && HAS_CLOCK.test(beginning)) ||
-      ENDS_WITH_DAY.test(following.slice(-30))
-    ) {
-      return undefined
-    }
+  // 「10分後」だけは、日時の言葉が続いても変わらない
+  if (
+    found === 'length'
+      ? CONTINUES.before.test(following)
+      : continuesTime(following, found === 'clock')
+  ) {
+    return undefined
   }
   const body = source.slice(start + skipped, source.length - end)
   return { text: body.trim(), asked: asked !== null }
