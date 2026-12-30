@@ -124,7 +124,9 @@ export interface NoteSearch {
 }
 
 export interface KeyValueStore {
-  set(key: string, value: string | number): Promise<void>
+  get(key: string): Promise<string | null>
+  /** `lifetimeMs` を過ぎたら消える。指定がなければ消えない。 */
+  set(key: string, value: string | number, lifetimeMs?: number): Promise<void>
   close(): Promise<void>
 }
 

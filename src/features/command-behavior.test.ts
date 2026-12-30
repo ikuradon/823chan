@@ -119,6 +119,7 @@ describe('command behavior', () => {
     const failingCommands = createAccessCommands({
       adminHex: 'admin',
       keyValueStore: {
+        get: async () => null,
         set: async () => {
           throw new Error('redis down')
         },
@@ -128,6 +129,37 @@ describe('command behavior', () => {
     assert.deepEqual(await execute('passport', { commands: failingCommands }), [
       '正しく処理できませんでした…',
     ])
+  })
+
+  it('許可証は8日で消えるように保存し、もっと長いものは縮めない', async () => {
+    const values = new Map<string, unknown[]>()
+    const accessCommands = createAccessCommands({
+      adminHex: 'admin',
+      keyValueStore: {
+        get: async (key) => values.get(key)?.[0]?.toString() ?? null,
+        set: async (key, ...value) => {
+          values.set(key, value)
+        },
+        close: async () => undefined,
+      },
+    })
+    const now = new Date('2026-07-25T00:00:00+09:00')
+    const day = 24 * 60 * 60 * 1_000
+    const ask = (content: string) => execute(content, { commands: accessCommands, now })
+    const week = now.getTime() + 7 * day
+
+    assert.match((await ask('passport'))[0] ?? '', /\n2026-08-01 00:00 まで/)
+    assert.deepEqual(values.get('passport-author'), [week, 8 * day])
+    values.set('passport-author', [week - 1])
+    await ask('passport')
+    assert.deepEqual(values.get('passport-author'), [week, 8 * day])
+    values.set('passport-author', [week + day])
+    assert.match((await ask('passport'))[0] ?? '', /\n2026-08-02 00:00 まで/)
+    assert.deepEqual(values.get('passport-author'), [week + day])
+
+    // 通知の設定は消えない
+    await ask('push note off')
+    assert.deepEqual(values.get('push-author-1'), [0])
   })
 
   it('helpをregistry metadataから生成する', async () => {

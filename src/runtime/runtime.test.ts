@@ -740,6 +740,7 @@ describe('shutdown', () => {
         },
       },
       keyValueStore: {
+        get: async () => null,
         set: async () => undefined,
         close: async () => {
           calls.push('store.close')
@@ -857,6 +858,7 @@ describe('shutdown', () => {
         },
       },
       keyValueStore: {
+        get: async () => null,
         set: async () => undefined,
         close: async () => {
           calls.push('store.close')
@@ -961,6 +963,7 @@ describe('shutdown', () => {
           metadata: async () => null,
         },
         keyValueStore: {
+          get: async () => null,
           set: async () => undefined,
           close: async () => {
             calls.push('store.close')
@@ -1302,6 +1305,7 @@ function shutdownFailureHarness(failingSteps: readonly ShutdownCleanupStep[]): {
       },
     },
     keyValueStore: {
+      get: async () => null,
       set: async () => undefined,
       close: async () => runStep('keyValueStore.close'),
     },

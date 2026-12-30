@@ -8,6 +8,9 @@ export interface AccessCommandDependencies {
   adminHex: string
 }
 
+/** 期限を過ぎた許可証を残しておく時間。読む側の時計のずれに備える。 */
+const PASSPORT_GRACE_MS = 24 * 60 * 60 * 1_000
+
 type PushKind = 'NOTE' | 'DM' | 'CHANNEL_MESSAGE' | 'ZAP'
 
 export function createAccessCommands(dependencies: AccessCommandDependencies): CommandDefinition[] {
@@ -22,9 +25,19 @@ export function createAccessCommands(dependencies: AccessCommandDependencies): C
       handle: async (context) => {
         let message = '正しく処理できませんでした…'
         if (dependencies.keyValueStore !== undefined) {
-          const expiresAt = addDays(context.clock.now(), 7).getTime()
+          const { keyValueStore } = dependencies
+          const key = `passport-${context.event.pubkey}`
+          const now = context.clock.now()
+          let expiresAt = addDays(now, 7).getTime()
           try {
-            await dependencies.keyValueStore.set(`passport-${context.event.pubkey}`, expiresAt)
+            const current = Number(await keyValueStore.get(key))
+            if (current > expiresAt && !Number.isNaN(new Date(current).getTime())) {
+              // もっと長い許可証があれば、縮めずにそのまま使う
+              expiresAt = current
+            } else {
+              const lifetimeMs = expiresAt - now.getTime() + PASSPORT_GRACE_MS
+              await keyValueStore.set(key, expiresAt, lifetimeMs)
+            }
             message =
               '通行許可証を発行しました！\n' +
               `${format(expiresAt, 'yyyy-MM-dd HH:mm')} まで国外から書き込み可能になります！`
@@ -60,6 +73,7 @@ export function createAccessCommands(dependencies: AccessCommandDependencies): C
 
           const enabled = parseBoolean(match.value)
           const { eventKind, label } = pushKindDetails(match.kind)
+          // 利用者が選んだ設定なので、期限はつけない
           await dependencies.keyValueStore.set(
             `push-${context.event.pubkey}-${eventKind}`,
             Number(enabled)

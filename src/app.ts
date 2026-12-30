@@ -1,8 +1,8 @@
 import { pathToFileURL } from 'node:url'
 import { hexToBytes } from '@noble/hashes/utils.js'
-import * as Sentry from '@sentry/node'
 import { getPublicKey } from 'nostr-tools/pure'
 
+import { createReportingLogger, initSentry, reportError } from '@/adapters/error-reporter.js'
 import { MempoolBlockHeightProvider } from '@/adapters/http/block-height.js'
 import { ArgusNoteSearch } from '@/adapters/http/argus-search.js'
 import { createHttpClient } from '@/adapters/http/client.js'
@@ -34,23 +34,21 @@ export async function main(): Promise<void> {
   }
 
   if (config.sentryDsn !== undefined) {
-    Sentry.init({
-      dsn: config.sentryDsn,
-      tracesSampleRate: 1,
-    })
+    initSentry(config.sentryDsn)
   }
 
+  const logger = createReportingLogger(consoleLogger)
   const clock = new SystemClock()
   const privateKey = hexToBytes(config.privateKeyHex)
-  const relay = new NostrRelayClient(config.relayUrl, { logger: consoleLogger })
+  const relay = new NostrRelayClient(config.relayUrl, { logger })
   const eventFactory = new EventFactory(privateKey, clock)
-  const publisher = new NostrPublisher(relay, eventFactory, consoleLogger)
+  const publisher = new NostrPublisher(relay, eventFactory, logger)
   const http = createHttpClient()
   const locations = new GsiLocationProvider(http)
   const imageHost = new ImageHost(http, config.blossomServerUrl, eventFactory)
   const relayQuery = new StrfryRelayQuery(config.strfryExecutable)
   const keyValueStore =
-    config.redisUrl === undefined ? undefined : new RedisKeyValueStore(config.redisUrl)
+    config.redisUrl === undefined ? undefined : new RedisKeyValueStore(config.redisUrl, logger)
   const healthcheck =
     config.healthcheckUrl === undefined
       ? undefined
@@ -65,15 +63,15 @@ export async function main(): Promise<void> {
       adminHex: config.adminHex,
     },
     currency: { rates: new CoinGeckoCurrencyRateProvider(http) },
-    reminder: { logger: consoleLogger },
+    reminder: { logger },
     search: {
       calculator: new WorkerCalculator(),
-      search: new ArgusNoteSearch(http, config.searchApiUrl, { logger: consoleLogger }),
+      search: new ArgusNoteSearch(http, config.searchApiUrl, { logger }),
     },
     weather: {
       locations,
-      weather: new JmaWeatherProvider(http, locations, imageHost, clock, consoleLogger),
-      logger: consoleLogger,
+      weather: new JmaWeatherProvider(http, locations, imageHost, clock, logger),
+      logger,
     },
     relayQuery,
   })
@@ -88,7 +86,7 @@ export async function main(): Promise<void> {
     ...(keyValueStore === undefined ? {} : { keyValueStore }),
     clock,
     random: systemRandom,
-    logger: consoleLogger,
+    logger,
     botPublicKey: getPublicKey(privateKey),
     timezone: config.timezone,
   })
@@ -98,7 +96,10 @@ const entrypoint = process.argv[1]
 if (entrypoint !== undefined && import.meta.url === pathToFileURL(entrypoint).href) {
   main().catch((error: unknown) => {
     consoleLogger.error('Botの起動に失敗しました', error)
-    Sentry.captureException(error)
+    reportError(
+      'Botの起動に失敗しました',
+      error instanceof Error ? error : new Error('不明なerror')
+    )
     process.exitCode = 1
   })
 }
