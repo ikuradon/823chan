@@ -8,6 +8,7 @@ import {
   parseForecastPhrase,
   type ForecastRequest,
 } from '@/features/weather/request.js'
+import { ServiceBusyError } from '@/ports/external-services.js'
 import type {
   ForecastReport,
   LocationProvider,
@@ -207,6 +208,9 @@ async function orFailureMessage(
   try {
     return await createMessage()
   } catch (error) {
+    if (error instanceof ServiceBusyError) {
+      return '画像の作成が混み合っています…\n少し待ってからもう一度試してください！'
+    }
     logger.error(logMessage, error)
     return '何か問題が発生しました…'
   }

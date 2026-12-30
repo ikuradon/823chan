@@ -8,7 +8,7 @@ import { createAccessCommands } from '@/features/access/commands.js'
 import { createCommandRegistry } from '@/features/registry.js'
 import { createSearchCommands } from '@/features/search/commands.js'
 import { createWeatherCommands } from '@/features/weather/commands.js'
-import type { NoteSearchResult } from '@/ports/external-services.js'
+import { ServiceBusyError, type NoteSearchResult } from '@/ports/external-services.js'
 
 const commands = createCommandRegistry({
   basic: {
@@ -333,6 +333,32 @@ describe('command behavior', () => {
     assert.deepEqual(system.himawariCache, before)
     assert.equal(errors.length, contents.length)
     assert.match(String(errors[0]?.[1]), /upload failed/)
+  })
+
+  it('画像の作成が混み合っていたら、そう答えてlogには残さない', async () => {
+    const errors: unknown[] = []
+    const busy = async () => Promise.reject(new ServiceBusyError())
+    const weatherCommands = createWeatherCommands({
+      locations: { find: async () => null },
+      weather: {
+        getForecast: async () => null,
+        getWeatherMapUrl: async () => '',
+        getLatestHimawariTarget: async () => ({
+          baseTime: '20260725000000',
+          validTime: '20260725000000',
+          observedAt: new Date('2026-07-25T00:00:00+09:00'),
+        }),
+        renderHimawari: busy,
+        renderRadar: busy,
+      },
+      logger: { info: () => undefined, error: (message) => errors.push(message) },
+    })
+    for (const content of ['ひまわり', 'weather radar 東京']) {
+      assert.deepEqual(await execute(content, { commands: weatherCommands }), [
+        '画像の作成が混み合っています…\n少し待ってからもう一度試してください！',
+      ])
+    }
+    assert.deepEqual(errors, [])
   })
 })
 
