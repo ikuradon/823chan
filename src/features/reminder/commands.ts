@@ -4,9 +4,9 @@ import * as nip19 from 'nostr-tools/nip19'
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
 import {
   containsSecretKey,
-  requestText,
   SECRET_KEY_WARNING,
   toHalfWidth,
+  withoutCalls,
 } from '@/core/note-text.js'
 import type { PersonalDataSource } from '@/core/personal-data.js'
 import type { Reminder } from '@/core/state.js'
@@ -189,7 +189,9 @@ function decodeEventId(value: string): string | undefined {
 
 /** 「10分後に教えて ラーメン」。時刻か「N分後」で始まり、すぐ「に教えて」と続くものだけ。 */
 function requestWithoutKeyword(content: string): string | null {
-  const request = requestText(content).replace(/\s*\n\s*/g, ' ')
+  const request = withoutCalls(content).replace(/\s+/g, (space) =>
+    space.includes('\n') ? ' ' : space
+  )
   const phrase = readTimePhrase(request)
   const hasTime = phrase?.clock?.hour !== undefined || (phrase?.amounts.length ?? 0) > 0
   return phrase?.asked === true && hasTime ? request : null

@@ -81,10 +81,21 @@ describe('選んで、順番', () => {
       'A → B → example．com です！'
     )
     const secret = nip19.nsecEncode(new Uint8Array(32).fill(1))
+    const fullWidth = secret.replace(/[!-~]/g, (character) =>
+      String.fromCharCode(character.charCodeAt(0) + 0xfee0)
+    )
+    for (const key of [secret, fullWidth]) {
+      for (const content of [`選んで A ${key}`, `順番 ${key} ${key}`]) {
+        const answer = await ask(commands, content)
+        assert.match(answer, /^それは秘密鍵\(nsec\)みたいです/)
+        assert.ok(!answer.includes(key.slice(0, 5)))
+      }
+    }
     assert.equal(
-      await ask(commands, `選んで A ${secret}`),
+      await ask(commands, '選んで A https://example.com/'),
       '候補を2つ以上書いてください！\n例: 選んで ラーメン カレー'
     )
+    assert.equal(await ask(commands, '選んで ラーメン か カレー', last), 'カレーがいいと思います！')
   })
 })
 

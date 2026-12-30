@@ -5,7 +5,7 @@ import type { Logger } from '@/ports/logger.js'
 
 const SELF = '(?:わたし|私|あたし|ぼく|僕|おれ|俺|自分)'
 const SHOW = new RegExp(`^${SELF}のデータ(?:を?(?:見せて|みせて|教えて|おしえて))?[\\s。!！?？]*$`)
-const FORGET = new RegExp(`^${SELF}(?:のこと)?を忘れて[\\s、,。!！]*(はい)?[\\s。!！]*$`)
+const FORGET = new RegExp(`^${SELF}(?:のこと)?を忘れて(?:[\\s、,。!！]*(はい))?[\\s。!！]*$`)
 
 export interface PersonalDataDependencies {
   /** 消す順に並べる。 */
@@ -67,7 +67,7 @@ export function createPersonalDataCommands({
           await context.reply(
             [
               `あなたの${labels.join('、')}を全部消します！`,
-              '許可証も終わるので、国外からは書き込めなくなります…',
+              ...sources.flatMap(({ notice }) => notice ?? []),
               '公開された投稿、動作の記録(log)、10分で消える待ち時間の記録は残ります。',
               '元には戻せません！',
               'よければ「わたしを忘れて はい」と送ってください！',

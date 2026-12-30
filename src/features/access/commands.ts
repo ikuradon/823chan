@@ -119,6 +119,7 @@ function pushKey(pubkey: string, eventKind: number): string {
 export function createAccessPersonalData(keyValueStore: KeyValueStore): PersonalDataSource {
   return {
     labels: ['通知の設定', '許可証'],
+    notice: '許可証も終わるので、国外からは書き込めなくなります…',
     describe: async ({ event: { pubkey } }) => {
       const [passport, ...settings] = await Promise.all(
         [passportKey(pubkey), ...PUSH_EVENT_KINDS.map((kind) => pushKey(pubkey, kind))].map((key) =>

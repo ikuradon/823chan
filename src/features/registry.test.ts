@@ -215,6 +215,14 @@ describe('command registry', () => {
       '3日に教えてくれた',
       'それは10分後に教えて',
       'リマインドして',
+      '8時に起こして もらった',
+      '1週間後に通知',
+      '3日後に通知です。',
+      '明日の7時に起こしてくれ、と言われた',
+      '@ともだち 10分後に教えて',
+      '45分に教えて',
+      '選んで よかった です',
+      '順番 が 大事',
     ]) {
       const names = commands.filter((command) => command.match(content)).map(({ name }) => name)
       assert.deepEqual(
@@ -222,6 +230,32 @@ describe('command registry', () => {
         [],
         content
       )
+    }
+  })
+
+  it('長い文でも、すぐに見分け終える', () => {
+    const heads = ['', 'a', 'remind ', 'わたしを忘れて', 'わたしのデータ', '選んで', '順番 ']
+    heads.push('これなに', '次の祝日', 'GWまであと', 'unixtime ', '明日の7時に', '10分後に教えて')
+    for (const head of heads) {
+      for (const filler of [
+        ' ',
+        '\n',
+        '。',
+        '、',
+        '1',
+        'に',
+        '一',
+        ' a',
+        'npub1qqqqqq',
+        '@a ',
+        '823 ',
+      ]) {
+        const content = `${head}${filler.repeat(Math.floor(64_000 / filler.length))}x`
+        const started = performance.now()
+        for (const command of commands) command.match(content)
+        const elapsed = performance.now() - started
+        assert.ok(elapsed < 1_000, `${head}${filler}: ${elapsed}ms`)
+      }
     }
   })
 })

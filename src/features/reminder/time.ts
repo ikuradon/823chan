@@ -1,8 +1,9 @@
 import * as chrono from 'chrono-node'
 import { format } from 'date-fns'
 
-import { toHalfWidth, withoutPeople } from '@/core/note-text.js'
+import { toHalfWidth, withoutCalls, withoutPeople } from '@/core/note-text.js'
 import {
+  mayContinueTime,
   readTimePhrase,
   resolveTimePhrase,
   type TimeReading,
@@ -21,37 +22,48 @@ export interface ReminderRequest {
   content: string
 }
 
+const ENGLISH_TIME =
+  /(?<![a-z])(?:a\.?m|p\.?m|at|on|in|next|this|today|tonight|tomorrow|noon|midnight|morning|afternoon|evening|night|(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)(?![a-z])/i
+
 /** 「<日時>!!!<文>」か「<日時> <文>」を読む。日時を確かに読めたときだけ `ok` にする。 */
 export function readReminderRequest(command: string, now: Date): ReminderRequest {
   const separator = /!!!|！！！/.exec(command)
-  const timeText = withoutPeople(
-    separator === null ? command : command.slice(0, separator.index)
-  ).replace(/^me\s+/i, '')
   const written = separator === null ? undefined : command.slice(separator.index + 3).trim()
+  const timeText = withoutCalls(
+    separator === null ? command : withoutPeople(command.slice(0, separator.index))
+  )
+    .replace(/^me\s+/i, '')
+    .trim()
 
-  const phrase = readTimePhrase(timeText)
+  const halfWidth = toHalfWidth(timeText)
+  // 先頭から日本語の前まで
+  const english = /^[\x20-\x7e]*/.exec(halfWidth.slice(0, MAX_DATE_TEXT_LENGTH))![0].trim()
+  const isEnglish = english === halfWidth ? /[a-z]/i.test(english) : ENGLISH_TIME.test(english)
+  const phrase = isEnglish ? undefined : readTimePhrase(timeText)
   if (phrase !== undefined && (written === undefined || phrase.text === '')) {
-    return { reading: resolveTimePhrase(phrase, now), content: written ?? phrase.text }
+    // 残りが言及だけなら、botへの呼びかけとみなす
+    const content = written ?? (withoutPeople(phrase.text) === '' ? '' : phrase.text)
+    return { reading: resolveTimePhrase(phrase, now), content }
   }
-  return { reading: readEnglish(timeText, now), content: written ?? '' }
+  const rest = halfWidth.slice(english.length)
+  // 英語のあとに日本語の日時が続くときは、英語だけを読むことはしない
+  const reading =
+    (isEnglish || rest === '') && !mayContinueTime(rest) ? readEnglish(english, now) : undefined
+  return { reading: reading ?? unreadable(halfWidth), content: written ?? '' }
 }
 
-function readEnglish(timeText: string, now: Date): TimeReading {
-  const text = toHalfWidth(timeText).trim().slice(0, MAX_DATE_TEXT_LENGTH)
-  // 日本語の言葉より前だけを読む。「来月10日 9:00」の「9:00」だけを読むことはしない
-  const english = /^[\x20-\x7e]*/.exec(text)![0].trim()
+function readEnglish(text: string, now: Date): TimeReading | undefined {
   const at =
-    english === '' || (english !== text && !/[a-z]/i.test(english))
-      ? null
-      : (chrono.parseDate(english, { instant: now }, { forwardDate: true }) ??
-        chrono.parseDate(`next ${english}`, { instant: now }, { forwardDate: true }))
-  if (at === null) {
-    return {
-      status: 'unclear',
-      hint: /^(?:再?来週|今?週末|再?来月|来年)/.test(text) ? NEEDS_DAY : UNREADABLE,
-    }
+    chrono.parseDate(text, { instant: now }, { forwardDate: true }) ??
+    chrono.parseDate(`next ${text}`, { instant: now }, { forwardDate: true })
+  return at === null ? undefined : { status: at > now ? 'ok' : 'past', at }
+}
+
+function unreadable(text: string): TimeReading {
+  return {
+    status: 'unclear',
+    hint: /^(?:再?来週|今?週末|再?来月|来年)/.test(text) ? NEEDS_DAY : UNREADABLE,
   }
-  return { status: at > now ? 'ok' : 'past', at }
 }
 
 /** 「2026-12-31(木) 07:00」。 */

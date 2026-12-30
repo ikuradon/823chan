@@ -98,11 +98,13 @@ const DAY_OF_MONTH = new RegExp(
 )
 const END_OF_MONTH = /^(?:(再来月|来月|今月)の?|月)末/
 
+/** 「朝の7時」「朝、7時」のつなぎ。 */
+const JOINT = '[の、,に\\s]{0,3}'
 const CLOCKS: readonly RegExp[] = [
   // 7時半、午後3時15分、7時30
-  new RegExp(`^(${PERIODS})?[の\\s]?(${NUMBER})(?:時|じ)\\s?(?:(半)|(${NUMBER})分?)`),
-  new RegExp(`^(${PERIODS})?[の\\s]?(${NUMBER})(?:時|じ)`),
-  new RegExp(`^(${PERIODS})?[の\\s]?(\\d{1,2})(:)(\\d{2})(?!:?\\d)`),
+  new RegExp(`^(${PERIODS})?${JOINT}(${NUMBER})(?:時|じ)\\s?(?:(半)|(${NUMBER})分?)`),
+  new RegExp(`^(${PERIODS})?${JOINT}(${NUMBER})(?:時|じ)`),
+  new RegExp(`^(${PERIODS})?${JOINT}(\\d{1,2})(:)(\\d{2})(?!:?\\d)`),
   /^()(正午)/,
   new RegExp(`^(${PERIODS})`),
 ]
@@ -117,10 +119,26 @@ const PERIOD_HOURS: Readonly<Record<string, number>> = {
 }
 
 const VERB =
-  '(?:教えて|おしえて|(?:お)?知らせ(?:て|して)|しらせて|リマインド(?:して)?|通知(?:して)?|呼んで|よんで|起こして|おこして|声を?かけて)' +
+  '(?:教えて|おしえて|(?:お)?知らせ(?:て|して)|しらせて|リマインド(?:して)?|通知して|呼んで|よんで|起こして|おこして|声を?かけて)' +
   '(?:ほしい|欲しい|もらえますか|ください|下さい|くれますか|くれる|くれ|ちょうだい|頂戴)?(?:です|な|ね|よ)?'
-const ASKED = new RegExp(`^(?:に|になったら)?[\\s、,]{0,3}${VERB}(?=$|[\\s、。,.!?])`)
+const ASKED = new RegExp(
+  `^(?:に|になったら)?[\\s、,]{0,3}${VERB}(?=$|[\\s、。,.!?])(?![\\s、,]*(?:もら|くれた|と[言い]))`
+)
 const ASKED_AT_END = new RegExp(`(?:を|って|と|のこと)?${VERB}[。!?\\s]*$`)
+
+const CLOCK_WORD = `${NUMBER}\\s?[時じ](?!間)|\\d:\\d\\d|正午|午[前後]`
+const DAY_NAME = `${Object.keys(DAY_WORDS).join('|')}|[日月火水木金土]曜|${NUMBER}(?:月|/)${NUMBER}|${NUMBER}日`
+const STARTS_WITH_TIME = new RegExp(
+  `^(?:の|\\d|${CLOCK_WORD}|${DAY_NAME}|${NUMBER}\\s?分|[今来]週|[今来]月|(?:${PERIODS})(?:$|[のに、,\\s\\d]))`
+)
+const HAS_CLOCK = new RegExp(CLOCK_WORD)
+const ENDS_WITH_DAY = new RegExp(`[\\s、,](?:${DAY_NAME})日?$`)
+
+/** 日時の続きかもしれない言葉で始まるか、時刻を含む文。知らせる文とは決められない。 */
+export function mayContinueTime(text: string): boolean {
+  const start = toHalfWidth(text).trim().slice(0, MAX_LENGTH)
+  return STARTS_WITH_TIME.test(start) || HAS_CLOCK.test(start)
+}
 
 /**
  * 「明日の7時」「10分後に教えて ラーメン」のような文を、先頭から読む。
@@ -164,17 +182,18 @@ function readAmounts(source: string, text: string, start: number): TimePhrase | 
     needsAfter ||= /年|月|日/.test(unit)
     position += match[0].length
   }
-  if (amounts.length === 0) return undefined
+  if (amounts.length === 0 || amounts.some(({ count }) => Number.isNaN(count))) return undefined
 
   const after = AFTER.exec(text.slice(position, position + 10))?.[0].length ?? 0
-  if (after === 0 && needsAfter) return undefined
+  // 「45分に」は、45分後ではなく何時かの45分のこと
+  if (after === 0 && (needsAfter || text[position] === 'に')) return undefined
   position += after
   // 「3日後の9時」。時間や分があるときは、時刻をつけない
   if (after > 0 && amounts.every(({ unit }) => !['minute', 'second'].includes(unit))) {
     const clocked = readClock(source, text, position)
     if (clocked !== undefined) return { amounts, ...clocked }
   }
-  const tail = readTail(source, text, position, !needsAfter)
+  const tail = readTail(source, text, position, needsAfter ? 'day' : 'length')
   return tail === undefined ? undefined : { amounts, ...tail }
 }
 
@@ -184,7 +203,7 @@ function readDayAndClock(source: string, text: string, start: number): TimePhras
   const clocked = readClock(source, text, position)
   if (clocked !== undefined) return { amounts: [], ...(day && { day: day.phrase }), ...clocked }
   if (day === undefined) return undefined
-  const tail = readTail(source, text, position, false)
+  const tail = readTail(source, text, position, 'day')
   return tail === undefined ? undefined : { amounts: [], day: day.phrase, ...tail }
 }
 
@@ -255,7 +274,8 @@ function readClock(
   for (const pattern of CLOCKS) {
     const match = pattern.exec(text.slice(start, start + 30))
     if (match === null) continue
-    const tail = readTail(source, text, start + match[0].length, true)
+    const found = match[2] === undefined ? 'day' : 'clock'
+    const tail = readTail(source, text, start + match[0].length, found)
     if (tail === undefined) continue
     const [, period, hour, half, minute] = match
     const clock: ClockPhrase = {
@@ -270,12 +290,12 @@ function readClock(
   return undefined
 }
 
-/** 日時のあと。空か、「に教えて」か、空白や「に」で区切られた文だけを受け付ける。 */
+/** 日時のあと。`found` は、ここまでに読めたもの。空か、「に教えて」か、空白や「に」で区切られた文だけを受け付ける。 */
 function readTail(
   source: string,
   text: string,
   position: number,
-  hasTime: boolean
+  found: 'length' | 'day' | 'clock'
 ): { text: string; asked: boolean } | undefined {
   const about = /^(?:ごろ|ころ|頃|くらい|ぐらい|ちょうど|ぴったり|きっかり)/.exec(
     text.slice(position, position + 5)
@@ -285,23 +305,27 @@ function readTail(
   if (/^[\s。!?]*$/.test(rest)) return { text: '', asked: false }
 
   const asked = ASKED.exec(rest.slice(0, 60))
-  if (asked !== null) {
-    const separator = /^[\s、。,.!?]*/.exec(rest.slice(asked[0].length))![0].length
-    return { text: source.slice(start + asked[0].length + separator).trim(), asked: true }
-  }
   const separated = /^(?:(?:になったら|に(?![はも]|な[るれ]))[\s、,]*|[\s、。,]+)/.exec(rest)
-  if (separated === null) return undefined
-  const following = rest.slice(separated[0].length)
-  // 時刻を読めていないのに時刻らしい言葉が続くときは、思い違いのおそれがある
-  if (
-    !hasTime &&
-    /^(?:\d|午[前後]|[〇零一二三四五六七八九十]+[時じ])|^\S{0,6}\d+(?:[時じ:]|分)/.test(following)
-  ) {
-    return undefined
+  if (asked === null && separated === null) return undefined
+  const skipped =
+    asked === null
+      ? separated![0].length
+      : asked[0].length + /^[\s、。,.!?]*/.exec(rest.slice(asked[0].length))![0].length
+  const end = asked === null ? (ASKED_AT_END.exec(rest.slice(-60))?.[0].length ?? 0) : 0
+  const following = rest.slice(skipped, Math.max(skipped, rest.length - end)).trim()
+  // 続きも日時らしいときは、読んだ日時が思い違いのおそれがある。「10分後」だけは、続きがあっても変わらない
+  if (found !== 'length' || /^\S{1,5}分前/.test(following)) {
+    const beginning = following.slice(0, MAX_LENGTH)
+    if (
+      STARTS_WITH_TIME.test(beginning) ||
+      (found === 'day' && HAS_CLOCK.test(beginning)) ||
+      ENDS_WITH_DAY.test(following.slice(-30))
+    ) {
+      return undefined
+    }
   }
-  const end = ASKED_AT_END.exec(following.slice(-60))?.[0].length ?? 0
-  const body = source.slice(start + separated[0].length)
-  return { text: body.slice(0, body.length - end).trim(), asked: false }
+  const body = source.slice(start + skipped, source.length - end)
+  return { text: body.trim(), asked: asked !== null }
 }
 
 /** 読んだ形を、今の時刻から日時にする。 */
@@ -467,16 +491,18 @@ function resolveDay(day: DayPhrase, now: Date): ResolvedDay {
       return checked(validDate(month.getFullYear(), month.getMonth() + 1, day.day), day.name)
     }
     case 'date': {
-      const year = day.year ?? today.getFullYear() + (day.yearsLater ?? 0)
-      let date = validDate(year, day.month, day.day)
-      if (
-        date !== undefined &&
-        day.year === undefined &&
-        day.yearsLater === undefined &&
-        differenceInCalendarDays(today, date) > PASSED_DAYS_FOR_NEXT_YEAR
-      ) {
-        date = validDate(year + 1, day.month, day.day)
+      if (day.year !== undefined || day.yearsLater !== undefined) {
+        const year = day.year ?? today.getFullYear() + day.yearsLater!
+        return checked(validDate(year, day.month, day.day), day.name)
       }
+      // 2月29日は、うるう年まで進む
+      const date = Array.from({ length: 9 }, (_, index) =>
+        validDate(today.getFullYear() + index, day.month, day.day)
+      ).find(
+        (candidate) =>
+          candidate !== undefined &&
+          differenceInCalendarDays(today, candidate) <= PASSED_DAYS_FOR_NEXT_YEAR
+      )
       return checked(date, day.name)
     }
   }
@@ -563,6 +589,8 @@ function toNumber(text: string): number {
   if (/^\d+$/.test(text)) return Number(text)
   const digits = '〇一二三四五六七八九'
   const normalized = text.replaceAll('零', '〇')
+  // 「二三日」は2日か3日のことなので、数にしない
+  if (/^[一二三四五六七八九]{2,}$/.test(normalized)) return Number.NaN
   if (/^[〇一二三四五六七八九]+$/.test(normalized)) {
     return Number([...normalized].map((digit) => digits.indexOf(digit)).join(''))
   }
