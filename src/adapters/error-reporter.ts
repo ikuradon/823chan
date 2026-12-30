@@ -1,6 +1,6 @@
 import * as Sentry from '@sentry/node'
 
-import { type SafeError, toSafeError } from '@/core/safe-error.js'
+import { type SafeError, scrubUrl, toSafeError } from '@/core/safe-error.js'
 import type { Logger } from '@/ports/logger.js'
 
 /** 同じ場所のerrorが続くときに、次を送るまでの時間。 */
@@ -63,10 +63,6 @@ export function scrubRequestData<T extends object>(data: T): T {
         typeof value === 'string' ? scrubUrl(value) : (value as unknown),
       ])
   ) as T
-}
-
-function scrubUrl(value: string): string {
-  return value.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)(?:[^\s/?#@]*@)?([^\s/?#]*)\S*/gi, '$1$2')
 }
 
 function findError(details: unknown): Error | undefined {

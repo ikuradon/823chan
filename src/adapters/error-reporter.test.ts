@@ -29,7 +29,7 @@ describe('errorの記録', () => {
     } catch (error) {
       parseError = error
     }
-    const wrapped = new Error('失敗', { cause })
+    const wrapped = new Error('失敗 https://tile.example/secret-path/1.png', { cause })
     const aggregate = new AggregateError([requestError()], 'まとめ')
     assert.equal((toSafeDetails(aggregate) as { errors: unknown[] }).errors.length, 1)
     const details = [
@@ -42,6 +42,7 @@ describe('errorの記録', () => {
     const safe = details.map(toSafeDetails)
 
     assert.doesNotMatch(JSON.stringify(safe), /利用者|secret-path/)
+    assert.match(JSON.stringify(safe), /失敗 https:\/\/tile\.example/)
     const [, request, withCause, , nested] = safe as [
       unknown,
       Record<string, unknown>,

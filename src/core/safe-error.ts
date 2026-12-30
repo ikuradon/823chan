@@ -54,10 +54,16 @@ export function toSafeDetails(details: unknown): unknown {
   )
 }
 
+/** URLはserverまでを残す。 */
+export function scrubUrl(value: string): string {
+  return value.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)(?:[^\s/?#@]*@)?([^\s/?#]*)\S*/gi, '$1$2')
+}
+
 function safeMessage(error: Error): string {
   // JSON.parseなどのerrorは、読めなかった文の一部を引用する
-  const message =
+  const message = scrubUrl(
     error instanceof SyntaxError ? error.message.replace(/["'].*["']/s, '…') : error.message
+  )
   return message.length > MAX_MESSAGE_LENGTH ? `${message.slice(0, MAX_MESSAGE_LENGTH)}…` : message
 }
 

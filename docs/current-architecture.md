@@ -108,7 +108,7 @@ shutdownは新規jobを停止し、実行中のevent handlerとjobを共通の�
 - subscriptionは再接続時に直近60秒を上限として5秒overlapし、event IDをTTL付きでdedupeする
 - 切断中publishはmemory上の上限100件、TTL 60秒のqueueで保持する。リマインダとrankingは先に送り、上限も別に100件数える
 - transport errorとtimeoutだけ同じ署名済みeventをretryし、relayの明示的な拒否はcallerへ返す
-- 接続は生きていて1つのeventにだけ応答がないときは、そのeventを後ろへ回し、3回であきらめる。続けて2回応答がなければつなぎ直す
+- 接続は生きていて1つのeventにだけ応答がないときは、そのeventを後ろへ回し、3回であきらめる。続けて2つのeventに応答がなければつなぎ直す
 - publishの一時障害は接続状態、OS／network error code、message fallbackの順に分類する
 - active transportの一時障害は該当generationだけを終了し、backoff後の新connectionからqueueを再送する
 - healthcheckはrelayが`connected`の場合だけ成功pingを送信する

@@ -249,8 +249,9 @@ describe('NostrRelayClient', () => {
     })
     await relay.connect()
 
+    // 優先のeventでも、応答がなければ後ろへ回す
     const silent = expectPublishError(
-      relay.publish({ ...event, id: 'silent' }),
+      relay.publish({ ...event, id: 'silent' }, { priority: true }),
       'queue-expired',
       true
     )
@@ -265,6 +266,7 @@ describe('NostrRelayClient', () => {
     )
     assert.deepEqual(attempts, ['silent', 'a', 'b', 'silent', 'silent'])
     assert.equal(await relay.publish({ ...event, id: 'next' }), 'ok')
+    assert.equal(transports.length, 1)
     relay.close()
   })
 

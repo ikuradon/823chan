@@ -7,7 +7,7 @@ const DEFAULT_PUBLISH_QUEUE_LIMIT = 100
 const DEFAULT_PUBLISH_TTL_MS = 60_000
 /** 応答のないeventを送り直す回数の上限。 */
 const MAX_UNANSWERED_ATTEMPTS = 3
-/** 続けてこの回数だけ応答がなければ、接続の方を疑ってつなぎ直す。 */
+/** 続けてこの数のeventに応答がなければ、接続の方を疑ってつなぎ直す。 */
 const UNANSWERED_BEFORE_RECONNECT = 2
 
 export interface RelayPublishQueueOptions {
@@ -22,6 +22,8 @@ interface QueuedPublish {
   event: Event
   priority: boolean
   unansweredAttempts: number
+  /** 応答がなくて後ろへ回した。優先のeventでも、ほかより先にはしない。 */
+  postponed: boolean
   resolve(reason: string): void
   reject(error: Error): void
   expiresAt: number
@@ -39,7 +41,8 @@ export class RelayPublishQueue {
   private readonly queue: QueuedPublish[] = []
   private activePublish?: QueuedPublish
   private flushing = false
-  private consecutiveUnanswered = 0
+  /** 最後に応答があってから、応答のなかったeventのID。同じeventは何度でも1つと数える。 */
+  private readonly unansweredIds = new Set<string>()
   private closed = false
 
   constructor(options: RelayPublishQueueOptions) {
@@ -73,6 +76,7 @@ export class RelayPublishQueue {
         event,
         priority,
         unansweredAttempts: 0,
+        postponed: false,
         resolve,
         reject,
         expiresAt,
@@ -125,7 +129,10 @@ export class RelayPublishQueue {
 
   /** 優先のeventは、優先でないものより前の最後尾に入れる。 */
   private enqueue(entry: QueuedPublish): void {
-    const index = entry.priority ? this.queue.findIndex(({ priority }) => !priority) : -1
+    const index =
+      entry.priority && !entry.postponed
+        ? this.queue.findIndex(({ priority, postponed }) => !priority || postponed)
+        : -1
     this.queue.splice(index < 0 ? this.queue.length : index, 0, entry)
   }
 
@@ -151,18 +158,22 @@ export class RelayPublishQueue {
       this.activePublish = entry
       try {
         const reason = await relay.publish(entry.event)
-        this.consecutiveUnanswered = 0
+        this.unansweredIds.clear()
         this.resolve(entry, reason)
       } catch (error) {
         const unanswered = this.isUnanswered(relay, error)
-        this.consecutiveUnanswered = unanswered ? this.consecutiveUnanswered + 1 : 0
+        if (unanswered) {
+          this.unansweredIds.add(entry.event.id)
+        } else {
+          this.unansweredIds.clear()
+        }
         if (this.closed) {
           continue
         } else if (unanswered) {
           this.activePublish = undefined
           this.postpone(entry, error)
-          if (this.consecutiveUnanswered >= UNANSWERED_BEFORE_RECONNECT) {
-            this.consecutiveUnanswered = 0
+          if (this.unansweredIds.size >= UNANSWERED_BEFORE_RECONNECT) {
+            this.unansweredIds.clear()
             this.onTransientFailure(relay, error)
             return
           }
@@ -215,6 +226,7 @@ export class RelayPublishQueue {
     if (entry.unansweredAttempts >= MAX_UNANSWERED_ATTEMPTS) {
       this.reject(entry, createExpirationError(entry))
     } else {
+      entry.postponed = true
       this.enqueue(entry)
     }
   }
