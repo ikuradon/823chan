@@ -25,7 +25,8 @@ type Run = (handler: () => Promise<void>) => Promise<void>
  * リマインダの元のnoteを本人が削除（kind 5）したら、その予定も取り除く。
  *
  * 接続するたびに、そのとき残っている予定について削除の履歴を読み直す。
- * 読み終わるまでは `isReady` がfalseになり、配信を待たせる。
+ * 読み終わるまでは `isReady` がfalseになり、配信を待たせる。読み終えた購読は、
+ * 日時が前の削除があとから届いても受け取れるように、次に読み直すまで開いておく。
  */
 export class ReminderDeletions {
   private historySubscriptions: RelaySubscription[] = []
@@ -82,15 +83,23 @@ export class ReminderDeletions {
           onEndOfStoredEvents: () =>
             run(async () => {
               unread.delete(chunk)
-              if (unread.size === 0) {
+              if (unread.size === 0 && this.checkedConnection !== connectedAt) {
+                this.reportSlowHistory(connectedAt)
                 this.checkedConnection = connectedAt
-                this.closeHistory()
               }
             }),
         },
         { fullHistory: true, endOfStoredEventsTimeoutMs: HISTORY_TIMEOUT_MS }
       )
     )
+  }
+
+  /** 期限で終わったときも読み終わりの知らせが届くので、かかった時間で見分ける。 */
+  private reportSlowHistory(connectedAt: number | null): void {
+    const { clock, logger } = this.dependencies
+    if (connectedAt !== null && clock.now().getTime() - connectedAt >= HISTORY_TIMEOUT_MS) {
+      logger.info('削除の履歴を30秒で読み終えられなかったため、待たずにreminderを配信します')
+    }
   }
 
   private closeHistory(): void {

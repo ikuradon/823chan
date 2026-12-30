@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Event } from 'nostr-tools/core'
-import type { Filter } from 'nostr-tools/filter'
+import { type Filter, matchFilters } from 'nostr-tools/filter'
 
 import { NostrRelayClient, type RelayTransport } from '@/adapters/nostr-relay.js'
 import { createDefaultSystemState } from '@/core/state.js'
@@ -26,10 +26,9 @@ describe('ReminderDeletions', () => {
     assert.deepEqual([names(), saves()], [['b'], 1])
     await latest().finish(1)
     assert.equal(deletions.isReady(), true)
-    assert.deepEqual(latest().open(), [0])
 
-    // 読み終えたあとの削除も受け取る
-    await latest().send(0, deletion('author', 'b'))
+    // 日時が起動より前の削除があとから届いても受け取る
+    await latest().send(1, deletion('author', 'b'))
     assert.deepEqual(names(), [])
   })
 
@@ -46,9 +45,11 @@ describe('ReminderDeletions', () => {
     await reconnect()
     assert.equal(deletions.isReady(), false)
     await latest().finish(0)
-    assert.deepEqual(latest().filters().slice(1), [{ kinds: [5], '#e': ['a', 'added'] }])
-    await latest().send(1, deletion('author', 'added'))
-    await latest().finish(1)
+    const last = latest().filters().length - 1
+    assert.deepEqual(latest().filters()[last], { kinds: [5], '#e': ['a', 'added'] })
+    assert.deepEqual(latest().open(), [0, last])
+    await latest().send(last, deletion('author', 'added'))
+    await latest().finish(last)
     assert.deepEqual([names(), deletions.isReady()], [['a'], true])
   })
 
@@ -81,10 +82,15 @@ describe('ReminderDeletions', () => {
 
     const silent = harness(['a'])
     await silent.connect()
+    await silent.latest().finish(0)
     silent.advance(29)
     assert.equal(silent.deletions.isReady(), false)
     silent.advance(1)
     assert.equal(silent.deletions.isReady(), true)
+    // 期限が来ると読み終わりの知らせが届く
+    await silent.latest().finish(1)
+    assert.equal(silent.logs.length, 1)
+    assert.equal(empty.logs.length, 0)
   })
 
   it('多くの予定は500件ずつに分け、全部を読み終えるまで待つ', async () => {
@@ -157,7 +163,10 @@ class FakeTransport implements RelayTransport {
   open = () => this.subscriptions.flatMap(({ closed }, index) => (closed ? [] : [index]))
 
   async send(index: number, event: Event): Promise<void> {
-    this.subscriptions[index]?.handlers.onevent(event)
+    const subscription = this.subscriptions[index]
+    if (subscription && !subscription.closed && matchFilters(subscription.filters, event)) {
+      subscription.handlers.onevent(event)
+    }
     await flush()
   }
 
@@ -171,6 +180,7 @@ function harness(eventIds: readonly string[]) {
   let now = 1_000
   let saves = 0
   const transports: FakeTransport[] = []
+  const logs: string[] = []
   const relay = new NostrRelayClient('wss://relay.example', {
     transportFactory: () => {
       const transport = new FakeTransport()
@@ -193,7 +203,7 @@ function harness(eventIds: readonly string[]) {
     relay,
     state,
     clock: { now: () => new Date(now * 1_000), unixTime: () => now },
-    logger: { info: () => undefined, error: () => undefined },
+    logger: { info: (message) => logs.push(message), error: () => undefined },
     saveState: () => {
       saves += 1
     },
@@ -204,6 +214,7 @@ function harness(eventIds: readonly string[]) {
     add,
     deletions,
     latest,
+    logs,
     subscription,
     names: () => state.system.reminderList.map(({ eventId }) => eventId),
     saves: () => saves,
