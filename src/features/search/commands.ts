@@ -13,6 +13,7 @@ export function createSearchCommands(dependencies: SearchCommandDependencies): C
     defineCommand({
       name: 'calculator',
       help: {
+        group: 'しらべる',
         usage: 'calc <式>',
         description: '四則演算や一般的な数学関数を計算します！',
       },
@@ -34,6 +35,7 @@ export function createSearchCommands(dependencies: SearchCommandDependencies): C
     defineCommand({
       name: 'search',
       help: {
+        group: 'しらべる',
         usage: 'search <キーワード>',
         description: '入力されたキーワードをリレーから検索します！',
       },

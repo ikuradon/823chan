@@ -19,7 +19,17 @@ export interface CommandContext {
   saveState(): void
 }
 
+/** helpの見出し。この順に並べる。 */
+export const HELP_GROUPS = [
+  'リマインダと暦',
+  '天気と場所',
+  'あそぶ',
+  'しらべる',
+  'あなたの設定と記録',
+] as const
+
 export interface HelpEntry {
+  group: (typeof HELP_GROUPS)[number]
   usage: string
   description: string
 }

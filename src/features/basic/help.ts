@@ -1,4 +1,9 @@
-import { defineCommand, type CommandContext, type CommandDefinition } from '@/core/command.js'
+import {
+  defineCommand,
+  HELP_GROUPS,
+  type CommandContext,
+  type CommandDefinition,
+} from '@/core/command.js'
 import { randomItem } from '@/core/random.js'
 import { UNKNOWN_COMMAND_COOLDOWN_SECONDS } from '@/core/state.js'
 import { greetingMessage } from '@/features/basic/commands.js'
@@ -9,10 +14,6 @@ export function createHelpCommand(
   return defineCommand({
     name: 'help',
     runWhenAlreadyHandled: false,
-    help: {
-      usage: 'help|ヘルプ|へるぷ',
-      description: 'このメッセージを表示します！',
-    },
     match: (content) => content.match(/(\bhelp\b|ヘルプ|へるぷ)/i),
     handle: async (context) => {
       await context.reply(formatHelp(context, getCommands()))
@@ -40,6 +41,11 @@ export function formatHelp(
   return [
     `${greetingMessage(context.clock.now())} やぶみちゃんです！`,
     '現在は出来ることは以下の通りです！',
-    ...entries.map((entry) => `(${entry.usage}) : ${entry.description}`),
+    ...HELP_GROUPS.flatMap((group) => [
+      `【${group}】`,
+      ...entries
+        .filter((entry) => entry.group === group)
+        .map((entry) => `(${entry.usage}) : ${entry.description}`),
+    ]),
   ].join('\n')
 }

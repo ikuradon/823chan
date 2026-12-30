@@ -8,6 +8,7 @@ import { ArgusNoteSearch } from '@/adapters/http/argus-search.js'
 import { createHttpClient } from '@/adapters/http/client.js'
 import { CoinGeckoCurrencyRateProvider } from '@/adapters/http/currency-rates.js'
 import { HttpHealthcheck } from '@/adapters/http/healthcheck.js'
+import { CabinetOfficeHolidayCalendar } from '@/adapters/http/holidays.js'
 import { ImageHost } from '@/adapters/http/image-host.js'
 import { JmaWeatherProvider } from '@/adapters/http/jma-weather.js'
 import { GsiLocationProvider } from '@/adapters/http/location.js'
@@ -74,6 +75,8 @@ export async function main(): Promise<void> {
       logger,
     },
     relayQuery,
+    holidays: new CabinetOfficeHolidayCalendar(http, logger),
+    logger,
   })
 
   await startBot({

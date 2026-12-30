@@ -9,6 +9,7 @@ export interface RedisClient {
   get(key: string): Promise<string | null>
   set(key: string, value: string | number): Promise<unknown>
   set(key: string, value: string | number, unit: 'PX', lifetimeMs: number): Promise<unknown>
+  del(...keys: string[]): Promise<unknown>
   quit(): Promise<unknown>
   disconnect(): void
   on(event: 'error', listener: (error: Error) => void): unknown
@@ -50,6 +51,10 @@ export class RedisKeyValueStore implements KeyValueStore {
     } else {
       await this.client.set(key, value, 'PX', lifetimeMs)
     }
+  }
+
+  async delete(keys: readonly string[]): Promise<void> {
+    await this.client.del(...keys)
   }
 
   async close(): Promise<void> {

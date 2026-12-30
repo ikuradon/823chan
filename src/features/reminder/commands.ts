@@ -1,13 +1,19 @@
-import * as chrono from 'chrono-node'
-import { format, fromUnixTime } from 'date-fns'
+import { format } from 'date-fns'
 import * as nip19 from 'nostr-tools/nip19'
 
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
+import {
+  containsSecretKey,
+  requestText,
+  SECRET_KEY_WARNING,
+  toHalfWidth,
+} from '@/core/note-text.js'
+import type { PersonalDataSource } from '@/core/personal-data.js'
 import type { Reminder } from '@/core/state.js'
+import { readTimePhrase } from '@/features/reminder/japanese-time.js'
+import { formatReminderTime, readReminderRequest } from '@/features/reminder/time.js'
 import type { Logger } from '@/ports/logger.js'
 
-/** 日時を読む範囲の文字数。 */
-const MAX_DATE_TEXT_LENGTH = 500
 /** 新しく受け付けるときの上限。すでにある予定は、超えていても残す。 */
 const MAX_REMINDERS_PER_USER = 20
 const MAX_REMINDERS = 2_000
@@ -27,12 +33,13 @@ export function createReminderCommands(
     defineCommand({
       name: 'reminder',
       help: {
-        usage: 'remind <希望時間>|list|del <イベントID>',
-        description: 'リマインダを登録・表示・削除します！',
+        group: 'リマインダと暦',
+        usage: 'remind <いつ>!!!<文>|list|del <イベントID>',
+        description:
+          'リマインダを登録・表示・削除します！ 例: remind 明日の7時!!!ゴミ出し、10分後に教えて ラーメン',
       },
       match(content) {
-        const match = content.match(/\bremind\s(.+)/i)
-        return match?.[1] ?? null
+        return content.match(/\bremind\s(.+)/i)?.[1] ?? requestWithoutKeyword(content)
       },
       handle: async (context, command) => {
         const { system } = context
@@ -68,6 +75,9 @@ export function executeReminderCommand(
   reminders: Reminder[],
   now: Date
 ): { content: string; reminders: Reminder[] } {
+  if (containsSecretKey(command)) {
+    return { content: SECRET_KEY_WARNING, reminders }
+  }
   if (/^list$/i.test(command)) {
     const entries = reminders.filter((reminder) => reminder.eventPubkey === event.pubkey)
     const content =
@@ -84,36 +94,42 @@ export function executeReminderCommand(
     return { content, reminders }
   }
 
-  const deleteMatch = command.match(/^del\s(.+)$/i)
+  const deleteMatch = /^del\s+(\S+)/i.exec(toHalfWidth(command))
   if (deleteMatch !== null) {
-    const query = decodeEventId(deleteMatch[1].replace('nostr:', ''))
+    const eventId = decodeEventId(deleteMatch[1])
+    if (eventId === undefined) {
+      return {
+        content:
+          'どのリマインダか読み取れませんでした…\n' +
+          '「remind list」に出てくる nostr:note1… をつけて「remind del nostr:note1…」と書いてください！',
+        reminders,
+      }
+    }
     const remaining = reminders.filter(
-      (reminder) => !(reminder.eventPubkey === event.pubkey && reminder.eventId === query)
+      (reminder) => !(reminder.eventPubkey === event.pubkey && reminder.eventId === eventId)
     )
     return {
-      content: `指定されたノート( nostr:${encodeNote(
-        query
-      )} )宛てにあなたが作成した通知を全て削除しました！`,
+      content:
+        remaining.length === reminders.length
+          ? 'そのノートに、あなたのリマインダは見つかりませんでした…\n「remind list」で確認してください！'
+          : `指定されたノート( nostr:${nip19.noteEncode(
+              eventId
+            )} )宛てにあなたが作成した通知を全て削除しました！`,
       reminders: remaining.length === reminders.length ? reminders : remaining,
     }
   }
 
-  const separator = command.indexOf('!!!')
-  const dateText = (separator === -1 ? command : command.slice(0, separator))
-    .trim()
-    .slice(0, MAX_DATE_TEXT_LENGTH)
-  const content = (separator === -1 ? '' : command.slice(separator + 3)).trim()
-  const remindAt =
-    chrono.parseDate(dateText, { instant: now }, { forwardDate: true }) ??
-    chrono.parseDate(`next ${dateText}`, { instant: now }, { forwardDate: true }) ??
-    fromUnixTime(0)
-
-  if (remindAt <= now) {
+  const { reading, content } = readReminderRequest(command, now)
+  if (reading.status === 'unclear') {
+    return { content: reading.hint, reminders }
+  }
+  if (reading.status === 'past') {
     return {
-      content: FAILED,
+      content: `${formatReminderTime(reading.at)} はもう過ぎています…\nこれから来る日時で書いてください！`,
       reminders,
     }
   }
+  const remindAt = reading.at
 
   if (isLongerThan(content, MAX_CONTENT_LENGTH)) {
     return {
@@ -135,7 +151,7 @@ export function executeReminderCommand(
   }
 
   return {
-    content: `${format(remindAt, 'yyyy-MM-dd HH:mm')}になったらお知らせします！`,
+    content: `${formatReminderTime(remindAt)}になったらお知らせします！`,
     reminders: [
       ...reminders,
       {
@@ -156,29 +172,40 @@ function isLongerThan(text: string, limit: number): boolean {
   return counted.toArray().length > limit
 }
 
-function decodeEventId(value: string): string {
-  if (!nip19.BECH32_REGEX.test(value)) {
-    return value
+/** note1…、nevent1…、64桁のhexからevent IDを読む。 */
+function decodeEventId(value: string): string | undefined {
+  const text = value.replace(/^nostr:/i, '').toLowerCase()
+  if (/^[0-9a-f]{64}$/.test(text)) {
+    return text
   }
-  const decoded = decodeBech32(value)
-  if (typeof decoded !== 'string') {
-    throw new Error('note IDの形式が不正です')
-  }
-  return decoded
-}
-
-function decodeBech32(value: string): unknown {
   try {
-    return nip19.decode(value).data
+    const decoded = nip19.decode(text)
+    if (decoded.type === 'note') return decoded.data
+    return decoded.type === 'nevent' ? decoded.data.id : undefined
   } catch {
-    // 元のerrorには入力された文が入っているので、引き継がない
     return undefined
   }
 }
 
-function encodeNote(eventId: string): string {
-  if (!/^[0-9a-f]{64}$/i.test(eventId)) {
-    throw new Error('note IDの形式が不正です')
-  }
-  return nip19.noteEncode(eventId)
+/** 「10分後に教えて ラーメン」。時刻か「N分後」で始まり、すぐ「に教えて」と続くものだけ。 */
+function requestWithoutKeyword(content: string): string | null {
+  const request = requestText(content).replace(/\s*\n\s*/g, ' ')
+  const phrase = readTimePhrase(request)
+  const hasTime = phrase?.clock?.hour !== undefined || (phrase?.amounts.length ?? 0) > 0
+  return phrase?.asked === true && hasTime ? request : null
+}
+
+export const reminderPersonalData: PersonalDataSource = {
+  labels: ['リマインダ'],
+  describe: async ({ event, system }) => {
+    const { length } = system.reminderList.filter(({ eventPubkey }) => eventPubkey === event.pubkey)
+    return length === 0 ? [] : [`リマインダ ${length}件`]
+  },
+  eraseState: ({ event, system }) => {
+    const before = system.reminderList
+    system.reminderList = before.filter(({ eventPubkey }) => eventPubkey !== event.pubkey)
+    return () => {
+      system.reminderList = before
+    }
+  },
 }

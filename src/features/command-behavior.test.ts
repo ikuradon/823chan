@@ -53,6 +53,8 @@ const commands = createCommandRegistry({
     count: async () => 0,
     metadata: async () => null,
   },
+  holidays: { getHolidays: async () => [] },
+  logger: { info: () => undefined, error: () => undefined },
 })
 
 describe('command behavior', () => {
@@ -126,6 +128,7 @@ describe('command behavior', () => {
         set: async () => {
           throw new Error('redis down')
         },
+        delete: async () => undefined,
         close: async () => undefined,
       },
     })
@@ -143,6 +146,7 @@ describe('command behavior', () => {
         set: async (key, ...value) => {
           values.set(key, value)
         },
+        delete: async () => undefined,
         close: async () => undefined,
       },
     })
@@ -168,8 +172,9 @@ describe('command behavior', () => {
   it('helpをregistry metadataから生成する', async () => {
     const message = (await execute('help'))[0] ?? ''
     assert.match(message, /やぶみちゃんです/)
-    assert.match(message, /\(ping\) : pong!と返信します！/)
-    assert.match(message, /\(help\|ヘルプ\|へるぷ\)/)
+    assert.match(message, /\(ping\|count/)
+    // 前の版は20行。見出しと新しいcommandを足しても、数行の増加にとどめる
+    assert.ok(message.split('\n').length <= 25, message)
   })
 
   it('天気を聞く言い方から場所と日を読み、天気図は天気図で答える', async () => {

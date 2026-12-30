@@ -1,6 +1,11 @@
 import { addDays, format, isSameDay } from 'date-fns'
 
-import { defineCommand, type CommandContext, type CommandDefinition } from '@/core/command.js'
+import {
+  defineCommand,
+  type CommandContext,
+  type CommandDefinition,
+  type HelpEntry,
+} from '@/core/command.js'
 import { WEATHER_CODES } from '@/data/weather-codes.js'
 import {
   findPhraseBefore,
@@ -41,6 +46,7 @@ export function createWeatherCommands(
 
   const commands: CommandDefinition[] = [
     locationCommand('location', /\blocation\s(.+)/i, locationHandler, {
+      group: '天気と場所',
       usage: 'location <場所>',
       description: '指定された場所を探します！',
     }),
@@ -52,6 +58,7 @@ export function createWeatherCommands(
     defineCommand({
       name: 'weather',
       help: {
+        group: '天気と場所',
         usage: 'weather (forecast|map|himawari|radar) <場所>',
         description: '天気予報・天気図・衛星画像・雨雲画像を表示します！',
       },
@@ -273,7 +280,7 @@ function locationCommand(
   name: string,
   pattern: RegExp,
   handle: (context: CommandContext, location: string) => Promise<'handled' | 'skipped'>,
-  help?: { usage: string; description: string }
+  help?: HelpEntry
 ): CommandDefinition {
   return defineCommand({
     name,

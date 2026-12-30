@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Event } from 'nostr-tools/core'
+import * as nip19 from 'nostr-tools/nip19'
 
 import { dispatchCommands } from '@/core/dispatcher.js'
 import {
@@ -12,8 +13,12 @@ import {
 import { createReminderCommands } from '@/features/reminder/commands.js'
 
 const NOW = new Date('2026-07-25T00:00:00+09:00')
-const ACCEPTED = '2026-07-26 07:00になったらお知らせします！'
+const ACCEPTED = '2026-07-26(日) 07:00になったらお知らせします！'
 const FAILED = '正しく処理できませんでした…'
+const UNREADABLE =
+  'いつなのか読み取れませんでした…\n「remind 明日の7時!!!ゴミ出し」や「remind 10分後 ラーメン」のように書いてください！'
+
+const NEVENT = nip19.neventEncode({ id: '00'.repeat(32), relays: ['wss://relay.example'] })
 
 describe('reminder command', () => {
   it('答える前に保存する', async () => {
@@ -22,7 +27,7 @@ describe('reminder command', () => {
     assert.deepEqual(saves, [1])
     await ask('remind list')
     assert.deepEqual(saves, [1])
-    assert.match(await ask(`remind del ${'00'.repeat(32)}`), /全て削除しました！$/)
+    assert.match(await ask(`remind del nostr:${NEVENT}`), /全て削除しました！$/)
     assert.deepEqual(saves, [1, 0])
   })
 
@@ -43,7 +48,7 @@ describe('reminder command', () => {
     assert.equal(system.reminderList.length, 20)
     assert.equal(await ask('remind tomorrow 7:00', 'other'), ACCEPTED)
     // 日時を読めないときの答えは変わらない
-    assert.equal(await ask('remind なにか'), FAILED)
+    assert.equal(await ask('remind なにか'), UNREADABLE)
   })
 
   it('全体で2000件まで受け付ける', async () => {
@@ -66,7 +71,7 @@ describe('reminder command', () => {
     assert.equal(system.reminderList.length, 6)
     assert.equal(saves.length, 6)
     // 日時を読めないときの答えは変わらない
-    assert.equal(await ask(`remind なにか!!!${'あ'.repeat(201)}`), FAILED)
+    assert.equal(await ask(`remind なにか!!!${'あ'.repeat(201)}`), UNREADABLE)
   })
 
   it('上限を超えて保存されている予定も、読み込みで減らさない', async () => {
@@ -76,11 +81,80 @@ describe('reminder command', () => {
     assert.deepEqual(system.reminderList, stored)
   })
 
-  it('IDを読めないとき、errorに入力された文を入れない', async () => {
-    const { ask } = harness()
-    for (const id of ['秘密の文', `note1${'q'.repeat(58)}`]) {
-      await assert.rejects(ask(`remind del ${id}`), { message: 'note IDの形式が不正です' })
+  it('削除は、note・nevent・hexのIDで受け付ける', async () => {
+    for (const id of [
+      '00'.repeat(32),
+      nip19.noteEncode('00'.repeat(32)),
+      NEVENT,
+      `nostr:${NEVENT}`,
+    ]) {
+      const { ask, system } = harness()
+      await ask('remind tomorrow 7:00')
+      assert.match(await ask(`remind del ${id}`), /全て削除しました！$/)
+      assert.deepEqual(system.reminderList, [])
     }
+  })
+
+  it('見つからないIDと読めないIDには、入力された文を返さずに答える', async () => {
+    const { ask, saves } = harness()
+    await ask('remind tomorrow 7:00', 'other')
+    // ほかの人の予定は消せず、あることも分からない
+    for (const id of [NEVENT, '11'.repeat(32)]) {
+      assert.match(
+        await ask(`remind del ${id}`),
+        /^そのノートに、あなたのリマインダは見つかりません/
+      )
+    }
+    for (const id of ['秘密の文', `note1${'q'.repeat(58)}`, nip19.npubEncode('11'.repeat(32))]) {
+      const answer = await ask(`remind del ${id}`)
+      assert.match(answer, /^どのリマインダか読み取れませんでした/)
+      assert.ok(!answer.includes(id))
+    }
+    assert.deepEqual(saves, [1])
+  })
+
+  it('過ぎた時刻と、午前か午後か分からない時刻は、登録せずに理由を答える', async () => {
+    const { ask, system } = harness()
+    assert.equal(
+      await ask('remind 7月24日 9:00'),
+      '2026-07-24(金) 09:00 はもう過ぎています…\nこれから来る日時で書いてください！'
+    )
+    assert.equal(
+      await ask('remind 明日の3時'),
+      '3時が午前か午後か分かりませんでした…\n「午前3時」や「15時」のように書いてください！'
+    )
+    assert.deepEqual(system.reminderList, [])
+  })
+
+  it('秘密鍵が書いてあれば、保存も返信もせずに知らせる', async () => {
+    const { ask, system } = harness()
+    const secret = nip19.nsecEncode(new Uint8Array(32).fill(1))
+    for (const text of [
+      `tomorrow 7:00!!!${secret}`,
+      `10分後 ${secret.toUpperCase()}`,
+      `del ${secret}`,
+    ]) {
+      const answer = await ask(`remind ${text}`)
+      assert.match(answer, /^それは秘密鍵\(nsec\)みたいです/)
+      assert.ok(!answer.toLowerCase().includes('nsec1'))
+    }
+    assert.deepEqual(system.reminderList, [])
+  })
+
+  it('「に教えて」は、remindがなくても受け付ける', async () => {
+    const { ask, system } = harness()
+    assert.equal(
+      await ask('nostr:npub1qqqqqqqq やぶみちゃん、10分後に教えて ラーメン'),
+      '2026-07-25(土) 00:10になったらお知らせします！'
+    )
+    assert.equal(await ask('明日の7時に知らせてください\nゴミ出し'), ACCEPTED)
+    assert.deepEqual(
+      system.reminderList.map(({ content }) => content),
+      ['ラーメン', 'ゴミ出し']
+    )
+    // 両方の書き方でも1件だけ
+    await ask('remind 明日の7時に教えて 燃えるゴミ')
+    assert.equal(system.reminderList.length, 3)
   })
 })
 

@@ -127,7 +127,19 @@ export interface KeyValueStore {
   get(key: string): Promise<string | null>
   /** `lifetimeMs` を過ぎたら消える。指定がなければ消えない。 */
   set(key: string, value: string | number, lifetimeMs?: number): Promise<void>
+  delete(keys: readonly string[]): Promise<void>
   close(): Promise<void>
+}
+
+export interface Holiday {
+  /** 「2027-01-01」の形。 */
+  date: string
+  name: string
+}
+
+export interface HolidayCalendar {
+  /** 日付順。取得できないときも、控えを返す。 */
+  getHolidays(): Promise<readonly Holiday[]>
 }
 
 export interface ReactionProvider {

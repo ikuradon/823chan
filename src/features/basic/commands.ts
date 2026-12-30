@@ -1,7 +1,10 @@
 import { fromUnixTime, getHours, subDays } from 'date-fns'
 
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
+import { toHalfWidth } from '@/core/note-text.js'
+import type { PersonalDataSource } from '@/core/personal-data.js'
 import { randomInteger, randomItem } from '@/core/random.js'
+import { INFO_COOLDOWN_SECONDS, UNKNOWN_COMMAND_COOLDOWN_SECONDS } from '@/core/state.js'
 import { REACTION_TEMPLATES } from '@/data/reactions.js'
 import type { BlockHeightProvider, ReactionProvider } from '@/ports/external-services.js'
 
@@ -14,7 +17,11 @@ export function createBasicCommands(dependencies: BasicCommandDependencies): Com
   return [
     defineCommand({
       name: 'ping',
-      help: { usage: 'ping', description: 'pong!と返信します！' },
+      help: {
+        group: 'あそぶ',
+        usage: 'ping|count|カウント|loginbonus|ログボ|ろぐぼ',
+        description: 'お返事、呼び出した回数、ログインボーナスです！',
+      },
       match: regexMatch(/\bping\b/i),
       handle: async (context) => {
         await context.reply('pong!')
@@ -24,6 +31,7 @@ export function createBasicCommands(dependencies: BasicCommandDependencies): Com
     defineCommand({
       name: 'dice-multi',
       help: {
+        group: 'あそぶ',
         usage: 'dice [ダイスの数]d[面の数]',
         description: '指定したさいころを振ります！',
       },
@@ -62,6 +70,7 @@ export function createBasicCommands(dependencies: BasicCommandDependencies): Com
     defineCommand({
       name: 'reaction',
       help: {
+        group: 'あそぶ',
         usage: 'fav|ふぁぼ|ファボ|祝福|星',
         description: 'リアクションを送信します！',
       },
@@ -76,10 +85,6 @@ export function createBasicCommands(dependencies: BasicCommandDependencies): Com
     }),
     defineCommand({
       name: 'count',
-      help: {
-        usage: 'count|カウント',
-        description: 'カウントを呼び出した回数を表示します！',
-      },
       match: regexMatch(/(\bcount\b|カウント)/i),
       handle: async (context) => {
         context.user.counter += 1
@@ -89,10 +94,6 @@ export function createBasicCommands(dependencies: BasicCommandDependencies): Com
     }),
     defineCommand({
       name: 'login-bonus',
-      help: {
-        usage: 'loginbonus|ログインボーナス|ログボ|ろぐぼ',
-        description: 'ログインボーナスです！',
-      },
       match: regexMatch(/(\bloginbonus\b|ログインボーナス|ログボ|ろぐぼ)/i),
       handle: async (context) => {
         let message: string
@@ -136,19 +137,26 @@ export function createBasicCommands(dependencies: BasicCommandDependencies): Com
     }),
     defineCommand({
       name: 'unix-time',
-      help: { usage: 'unixtime', description: '現在のUnixTimeを表示します！' },
-      match: regexMatch(/\bunixtime\b/i),
-      handle: async (context) => {
-        await context.reply(`現在は${context.clock.unixTime() + 1}です。`)
+      help: {
+        group: 'しらべる',
+        usage: 'unixtime [数]|blocktime',
+        description: 'UnixTimeやブロックタイムです！ 例: unixtime 1798636800',
+      },
+      match(content) {
+        const match = /\bunixtime\b(?:\s+(-?\d+)(?![^\s。!?]))?/i.exec(toHalfWidth(content))
+        return match === null ? null : { value: match[1] }
+      },
+      handle: async (context, { value }) => {
+        await context.reply(
+          value === undefined
+            ? `現在は${context.clock.unixTime() + 1}です。`
+            : describeUnixTime(value)
+        )
         return 'handled'
       },
     }),
     defineCommand({
       name: 'block-height',
-      help: {
-        usage: 'blocktime',
-        description: '現在のブロックタイムを表示します！',
-      },
       match: regexMatch(/\bblocktime\b/i),
       handle: async (context) => {
         try {
@@ -161,6 +169,61 @@ export function createBasicCommands(dependencies: BasicCommandDependencies): Com
       },
     }),
   ]
+}
+
+/** これ以上の数は、秒なら5138年より先なので、ミリ秒として読む。 */
+const MILLISECONDS_FROM = 1e11
+const japanTime = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  calendar: 'gregory',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  weekday: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+})
+
+function describeUnixTime(value: string): string {
+  const number = Number(value)
+  const isMilliseconds = Math.abs(number) >= MILLISECONDS_FROM
+  const date = new Date(isMilliseconds ? number : number * 1_000)
+  // 4桁の年で書ける範囲
+  if (!(date.getTime() >= -62_135_629_200_000 && date.getTime() < 253_402_268_400_000)) {
+    return 'その数は日時にできませんでした…\n秒かミリ秒のUnixTimeを書いてください！'
+  }
+  const parts = Object.fromEntries(
+    japanTime.formatToParts(date).map(({ type, value: text }) => [type, text])
+  )
+  return (
+    `${number}は ${parts.year}-${parts.month}-${parts.day}(${parts.weekday}) ` +
+    `${parts.hour}:${parts.minute}:${parts.second} (日本時間)です！` +
+    (isMilliseconds ? '\nミリ秒として読みました！' : '')
+  )
+}
+
+export const basicPersonalData: PersonalDataSource = {
+  labels: ['カウント', 'ログボ'],
+  describe: async ({ clock, user }) => [
+    ...(user.counter === 0 ? [] : [`カウント ${user.counter}回`]),
+    ...(user.loginBonus === undefined ? [] : [`ログボ ${user.loginBonus.totalLoginCount}日`]),
+    ...(clock.unixTime() - user.infoTimer < INFO_COOLDOWN_SECONDS ||
+    clock.unixTime() - user.failedTimer < UNKNOWN_COMMAND_COOLDOWN_SECONDS
+      ? ['待ち時間の記録']
+      : []),
+  ],
+  // 待ち時間は10分で記録から消えるので、そのままにする
+  eraseState: ({ user }) => {
+    const { counter, loginBonus } = user
+    user.counter = 0
+    delete user.loginBonus
+    return () => {
+      user.counter = counter
+      if (loginBonus !== undefined) user.loginBonus = loginBonus
+    }
+  },
 }
 
 export function greetingMessage(date: Date): string {

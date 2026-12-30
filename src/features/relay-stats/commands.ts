@@ -33,8 +33,9 @@ export function createRelayStatsCommands(relayQuery: RelayQuery): CommandDefinit
     defineCommand({
       name: 'user-info',
       help: {
-        usage: 'info|情報',
-        description: 'あなたの統計情報をやぶみリレーから確認します！',
+        group: 'しらべる',
+        usage: 'info|情報|status|ステータス',
+        description: 'やぶみリレーでのあなたの統計と、リレー全体の統計です！',
       },
       match: regexMatch(/(\binfo\b|情報)/i),
       handle: async (context) => {
@@ -63,10 +64,6 @@ export function createRelayStatsCommands(relayQuery: RelayQuery): CommandDefinit
     }),
     defineCommand({
       name: 'relay-status',
-      help: {
-        usage: 'status|ステータス',
-        description: 'やぶみリレーの統計情報を表示します！',
-      },
       match: regexMatch(/(\bstatus\b|ステータス)/i),
       handle: async (context) => {
         const now = context.clock.unixTime()
