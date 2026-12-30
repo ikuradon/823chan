@@ -109,6 +109,50 @@ describe('feature pure functions', () => {
     )
   })
 
+  it('週間予報で補う日は、一次細分区域の地点の行より後に置く', () => {
+    const row = (day: number) => ({
+      date: new Date(`2026-07-${day}T00:00:00+09:00`),
+      minimumTemperature: '--',
+      maximumTemperature: '--',
+      weather: '晴れ',
+      precipitationProbabilities: ['  0%'],
+    })
+    const report = {
+      locationTitle: '黒石',
+      shortForecasts: [
+        row(25),
+        {
+          ...row(27),
+          weekly: {
+            area: '津軽・下北',
+            point: '青森',
+            minimumTemperature: '20',
+            maximumTemperature: '30',
+            precipitationProbability: '10',
+          },
+        },
+      ],
+      longForecasts: [],
+      shortForecastPoint: '弘前',
+      longForecastPoint: '青森',
+      longForecastArea: '津軽・下北',
+      overview: null,
+    }
+    const supplemented = [
+      '2026-07-27 --/-- 晴れ',
+      '週間予報: 津軽・下北の降水確率 10% / 青森の気温 20/30',
+    ]
+    assert.deepEqual(formatForecast(report).split('\n').slice(1), [
+      '2026-07-25 --/-- 晴れ',
+      '降水確率:   0%',
+      '気温は弘前の予想です',
+      ...supplemented,
+    ])
+    // その日だけを聞かれたら、弘前の気温はないので地点の行もない
+    const onlyThirdDay = { ...report, shortForecasts: report.shortForecasts.slice(1) }
+    assert.deepEqual(formatForecast(onlyThirdDay).split('\n').slice(1), supplemented)
+  })
+
   it('weather DTOを利用者向けmessageへ整形する', () => {
     const message = formatForecast({
       locationTitle: '東京',
@@ -133,6 +177,7 @@ describe('feature pure functions', () => {
       ],
       shortForecastPoint: null,
       longForecastPoint: null,
+      longForecastArea: null,
       overview: '概況です',
     })
 

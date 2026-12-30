@@ -40,6 +40,16 @@ export interface ShortForecast {
   maximumTemperature: string
   weather: string
   precipitationProbabilities: readonly string[]
+  /** 気温と降水確率のない日に補う、週間予報の値。区域はたいてい聞かれた場所より広い。 */
+  weekly?: WeeklySupplement
+}
+
+export interface WeeklySupplement {
+  area: string
+  point: string
+  minimumTemperature: string
+  maximumTemperature: string
+  precipitationProbability: string
 }
 
 export interface LongForecast {
@@ -52,12 +62,15 @@ export interface LongForecast {
 }
 
 export interface ForecastReport {
+  /** 都道府県を聞かれたときは、予報がその一部のものなら「北海道（石狩地方）」。 */
   locationTitle: string
   shortForecasts: readonly ShortForecast[]
   longForecasts: readonly LongForecast[]
   /** 気温の予報地点。聞かれた市町村の中にあればnull。 */
   shortForecastPoint: string | null
   longForecastPoint: string | null
+  /** 週間予報の区域。府県天気予報の区域と同じならnull。 */
+  longForecastArea: string | null
   overview: string | null
 }
 

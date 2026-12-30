@@ -72,6 +72,7 @@ interface AreaTables {
   class20s: Record<string, unknown>
   class15s: Record<string, unknown>
   class10s: Record<string, unknown>
+  offices: Record<string, unknown>
 }
 
 /** timeSeriesの1要素。areaは並び順ではなくcodeで引く。 */
@@ -144,10 +145,40 @@ export class JmaWeatherProvider implements WeatherProvider {
     const weekPoint = stringOf(weekPointRows.find((row) => row.week === weekArea)?.amedas)
     const longForecasts = buildLongForecasts(weekly, weekArea ?? '', weekPoint ?? '')
     const shortForecasts = buildShortForecasts(short, area.class10, point ?? '')
-    // 明後日は府県天気予報にもあるが天気だけなので、気温もある週間予報があればそちらを使う
-    const shownShort = shortForecasts.filter(
-      ({ date }, index) => index < 2 || !longForecasts.some((long) => isSameDay(long.date, date))
+    const weekAreaName = fullAreaName(
+      findSeries(weekly, 'reliabilities')?.names.get(weekArea ?? '') ?? '',
+      nameOf(areas.offices, area.office),
+      place.title
     )
+    const weekPointName = findSeries(weekly, 'tempsMin')?.names.get(weekPoint ?? '') ?? ''
+    // 府県天気予報の3日目は天気だけで、週間予報には気温と降水確率もある。
+    // 区域が同じで天気も同じか週間予報の方が新しければ週間予報の行にし、
+    // ほかは聞かれた場所の天気を残して、週間予報の値を区域と地点の名前つきで補う
+    const shownShort = shortForecasts.flatMap(({ weatherCode, ...forecast }, index) => {
+      const long = longForecasts.find(({ date }) => isSameDay(date, forecast.date))
+      if (index < 2 || long === undefined) return [forecast]
+      if (
+        weekArea === area.class10 &&
+        (long.weatherCode === weatherCode || issuedAt(weekly) > issuedAt(short))
+      ) {
+        return []
+      }
+      const { minimumTemperature, maximumTemperature, precipitationProbability } = long
+      const values = [minimumTemperature, maximumTemperature, precipitationProbability]
+      if (values.every((value) => value === '--')) return [forecast]
+      return [
+        {
+          ...forecast,
+          weekly: {
+            area: weekAreaName,
+            point: weekPointName,
+            minimumTemperature,
+            maximumTemperature,
+            precipitationProbability,
+          },
+        },
+      ]
+    })
 
     // 地点が聞かれた市町村（都道府県を聞かれたらその中）にあれば、名前を示すまでもない
     const pointName = (series: Series | undefined, code: string | undefined) => {
@@ -161,7 +192,7 @@ export class JmaWeatherProvider implements WeatherProvider {
         : (series?.names.get(code) ?? null)
     }
     return {
-      locationTitle: place.title,
+      locationTitle: forecastTitle(place.title, areas, area.class10),
       shortForecasts: shownShort.filter(({ date }) => dayOf(date) >= today),
       longForecasts: longForecasts.filter(
         ({ date }) =>
@@ -169,6 +200,7 @@ export class JmaWeatherProvider implements WeatherProvider {
       ),
       shortForecastPoint: pointName(temperatures, point),
       longForecastPoint: pointName(findSeries(weekly, 'tempsMin'), weekPoint),
+      longForecastArea: weekArea === area.class10 ? null : weekAreaName,
       overview,
     }
   }
@@ -332,6 +364,23 @@ function resolveForecastArea(
   return { class20: code, class10, office: parentOf(class10s, class10) }
 }
 
+/** 都道府県を聞かれても予報は1つの一次細分区域のものなので、全域でなければその名前を添える。 */
+function forecastTitle(title: string, { class10s }: AreaTables, class10: string): string {
+  if (!PREFECTURE.test(title)) return title
+  // codeの先頭2桁は都道府県
+  const parts = Object.keys(class10s).filter((code) => code.startsWith(class10.slice(0, 2)))
+  return parts.length > 1 ? `${title}（${nameOf(class10s, class10)}）` : title
+}
+
+/** 「沿岸」「南部」だけではどこか分からないので、地名から府県が分からなければ府県名を付ける。 */
+function fullAreaName(name: string, prefecture: string, title: string): string {
+  return /[都道府県]$|地方/.test(name) || title.includes(prefecture) ? name : `${prefecture}${name}`
+}
+
+function nameOf(table: Record<string, unknown>, code: string): string {
+  return stringOf(expectRecord(table[code], `area ${code}`).name) ?? ''
+}
+
 /** 分割された部分や政令市の区を、同じ市町村とみなすための名前かcode。 */
 function municipalityOf({ class20s }: AreaTables, class20: string): string {
   const row = class20s[class20]
@@ -357,7 +406,11 @@ function nearestPoint(
 }
 
 /** 府県天気予報。3日目は天気だけがある。 */
-function buildShortForecasts(report: unknown, class10: string, point: string): ShortForecast[] {
+function buildShortForecasts(
+  report: unknown,
+  class10: string,
+  point: string
+): (ShortForecast & { weatherCode: number })[] {
   const weather = findSeries(report, 'weathers')
   const precipitation = findSeries(report, 'pops')
   const temperature = findSeries(report, 'temps')
@@ -374,6 +427,7 @@ function buildShortForecasts(report: unknown, class10: string, point: string): S
         (index > 0 ? valueAt(temperature, point, 'temps', `${day}T00`) : undefined) ?? '--',
       maximumTemperature: valueAt(temperature, point, 'temps', `${day}T09`) ?? '--',
       weather: valueAt(weather, class10, 'weathers', time) ?? '--',
+      weatherCode: Number(valueAt(weather, class10, 'weatherCodes', time)),
       precipitationProbabilities: ['00', '06', '12', '18'].map((hour) => {
         const value = valueAt(precipitation, class10, 'pops', `${day}T${hour}`)
         return value === undefined ? '----' : `${value.padStart(3, ' ')}%`
@@ -397,6 +451,12 @@ function buildLongForecasts(report: unknown, area: string, point: string): LongF
     precipitationProbability: valueAt(weather, area, 'pops', time) ?? '--',
     weatherCode: Number(valueAt(weather, area, 'weatherCodes', time)),
   }))
+}
+
+/** 発表時刻。分からなければ最も古いものとして扱う。 */
+function issuedAt(report: unknown): number {
+  const time = Date.parse(stringOf(expectRecord(report, 'forecast document').reportDatetime) ?? '')
+  return Number.isNaN(time) ? 0 : time
 }
 
 /** `key` の値を持つtimeSeriesを探す。 */
@@ -464,6 +524,7 @@ function parseAreaTables(value: unknown): AreaTables {
     class20s: expectFilledRecord(root.class20s, 'class20s'),
     class15s: expectFilledRecord(root.class15s, 'class15s'),
     class10s: expectFilledRecord(root.class10s, 'class10s'),
+    offices: expectFilledRecord(root.offices, 'offices'),
   }
 }
 

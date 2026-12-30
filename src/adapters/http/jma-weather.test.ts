@@ -24,6 +24,10 @@ const fixture = JSON.parse(
   answers: Record<string, string>
   tokyoAnswers: Record<'05' | '17', string>
 }
+/** 2026-12-30 17時発表の実際の応答。週間予報の区域が一次細分区域より広い所。 */
+const wide = JSON.parse(
+  readFileSync(new URL('../fixtures/jma-forecast-weekly-areas.json', import.meta.url), 'utf8')
+) as { documents: Record<string, unknown>; places: Record<string, Place> }
 const BOSAI = 'https://www.jma.go.jp/bosai/'
 const tokyo = fixture.places['東京都千代田区'] ?? assert.fail()
 
@@ -51,7 +55,7 @@ function setup({ documents = {}, reverse, tile }: SetupOptions = {}) {
     get: async (url: string, options?: { params?: { lon: number } }) => {
       requests.push(url)
       if (url.includes('LonLatToAddress')) {
-        const place = Object.values(fixture.places).find(
+        const place = Object.values({ ...wide.places, ...fixture.places }).find(
           ({ coordinates }) => coordinates[0] === options?.params?.lon
         )
         return { data: reverse ?? place?.reverse }
@@ -71,7 +75,7 @@ function setup({ documents = {}, reverse, tile }: SetupOptions = {}) {
   } as unknown as ImageHost
   const weather = new JmaWeatherProvider(
     http,
-    { find: async (name) => fixture.places[name] ?? null },
+    { find: async (name) => fixture.places[name] ?? wide.places[name] ?? null },
     imageHost,
     { now: () => new Date(state.now), unixTime: () => Math.floor(state.now / 1000) },
     { info: () => undefined, error: (message) => errors.push(message) }
@@ -216,6 +220,238 @@ describe('JmaWeatherProvider forecast', () => {
       assert.ok(dates.length >= 7, time)
       assert.deepEqual(dates, [...dates.keys()], time)
     }
+  })
+
+  /** `time` に見える、`date` の行（週間予報で補う行はその次の行も）。 */
+  async function rowsAt(
+    time: string,
+    name: string,
+    date: string,
+    documents: Record<string, unknown> = wide.documents
+  ) {
+    const { answer, state } = setup({ documents })
+    state.now = Date.parse(time)
+    const lines = (await answer(name))?.split('\n') ?? []
+    const index = lines.findIndex((line) => line.startsWith(date))
+    return lines.slice(index, index + (/^(?:降水|週間)/.test(lines[index + 1] ?? '') ? 2 : 1))
+  }
+
+  it('週間予報の区域が違えば、聞かれた場所の天気を残し、週間の値は区域と地点の名前つきで補う', async () => {
+    const cases = {
+      // 週間予報は釧路の「雪か雨後曇」
+      北海道帯広市: [
+        '2027-01-01 --/-- くもり　一時　雪　で　ふぶく',
+        '週間予報: 釧路・根室・十勝地方の降水確率 60% / 釧路の気温 -12/4',
+      ],
+      北海道釧路市: [
+        '2027-01-01 --/-- 雪か雨　後　くもり',
+        '週間予報: 釧路・根室・十勝地方の降水確率 60% / 釧路の気温 -12/4',
+      ],
+      奈良県: ['2027-01-01 --/-- くもり', '週間予報: 奈良県の降水確率 40% / 奈良の気温 2/9'],
+      奈良県十津川村: [
+        '2027-01-01 --/-- くもり',
+        '週間予報: 奈良県の降水確率 40% / 奈良の気温 2/9',
+      ],
+      // 週間予報は大分市などの「曇時々晴」
+      大分県日田市: [
+        '2027-01-01 --/-- くもり　時々　雪か雨',
+        '週間予報: 大分県の降水確率 30% / 大分の気温 2/12',
+      ],
+      大分県佐伯市: [
+        '2027-01-01 --/-- 晴れ　時々　くもり',
+        '週間予報: 大分県の降水確率 30% / 大分の気温 2/12',
+      ],
+    }
+    for (const [name, expected] of Object.entries(cases)) {
+      assert.deepEqual(await rowsAt('2026-12-30T17:30:00+09:00', name, '2027-01-01'), expected)
+    }
+  })
+
+  /** 5時発表の形: 府県天気予報は今日と明日だけ、週間予報は前日17時のまま。 */
+  function morningDocuments(): Record<string, unknown> {
+    const file = 'forecast/data/forecast/014100.json'
+    const [short, weekly] = structuredClone(wide.documents[file]) as [
+      { reportDatetime: string; timeSeries: Record<string, unknown>[] },
+      unknown,
+    ]
+    const [weather, pops, temps] = short.timeSeries as [
+      { timeDefines: string[]; areas: Record<string, string[]>[] },
+      { timeDefines: string[]; areas: { pops: string[] }[] },
+      unknown,
+    ]
+    weather.timeDefines = ['2026-12-31T05:00:00+09:00', '2027-01-01T00:00:00+09:00']
+    for (const area of weather.areas) {
+      area.weathers?.shift()
+      area.weatherCodes?.shift()
+    }
+    pops.timeDefines = ['06', '12', '18']
+      .map((hour) => `2026-12-31T${hour}:00:00+09:00`)
+      .concat(['00', '06', '12', '18'].map((hour) => `2027-01-01T${hour}:00:00+09:00`))
+    for (const area of pops.areas) area.pops = ['10', '50', '60', '70', '60', '50', '40']
+    return {
+      ...wide.documents,
+      [file]: [
+        {
+          ...short,
+          reportDatetime: '2026-12-31T05:00:00+09:00',
+          timeSeries: [weather, pops, temps],
+        },
+        weekly,
+      ],
+    }
+  }
+
+  it('発表の前後と0時を過ぎても、府県天気予報にある日は聞かれた場所の天気にする', async () => {
+    const day = '2027-01-01'
+    const evening = await rowsAt('2026-12-30T17:00:00+09:00', '北海道帯広市', day)
+    assert.match(evening[0] ?? '', /ふぶく$/)
+    // 0時からは17時発表の3日目が「明日」になる
+    for (const time of ['2026-12-30T23:59', '2026-12-31T00:00', '2026-12-31T04:59']) {
+      assert.deepEqual(await rowsAt(`${time}:00+09:00`, '北海道帯広市', day), evening, time)
+    }
+
+    const morning = morningDocuments()
+    for (const time of ['2026-12-31T05:00', '2026-12-31T10:59']) {
+      const at = (date: string) => rowsAt(`${time}:00+09:00`, '北海道帯広市', date, morning)
+      assert.deepEqual(await at(day), [
+        '2027-01-01 --/-- くもり　一時　雪　で　ふぶく',
+        '降水確率:  70% /  60% /  50% /  40%',
+      ])
+      assert.deepEqual(await at('2027-01-02'), ['2027-01-02 (A) -8/-2 20% 晴時々曇'])
+    }
+
+    // 11時発表（12月26日）
+    assert.deepEqual(await rowsAt('2026-12-26T11:00:00+09:00', '北海道帯広市', '2026-12-28', {}), [
+      '2026-12-28 --/-- くもり　時々　雪',
+      '週間予報: 釧路・根室・十勝地方の降水確率 50% / 釧路の気温 -13/-4',
+    ])
+  })
+
+  it('週間予報の区域が同じなら、天気が違うときだけ新しい発表の方を使う', async () => {
+    const file = 'forecast/data/forecast/130000.json'
+    const row = async (issued: string, code: string, weather: string) => {
+      const documents = structuredClone(fixture.documents[file]) as [
+        {
+          reportDatetime: string
+          timeSeries: { areas: { weatherCodes: string[]; weathers: string[] }[] }[]
+        },
+        unknown,
+      ]
+      documents[0].reportDatetime = issued
+      const area = documents[0].timeSeries[0]?.areas[0] ?? assert.fail()
+      area.weatherCodes[2] = code
+      area.weathers[2] = weather
+      return rowsAt('2026-12-26T15:00:00+09:00', '東京都千代田区', '2026-12-28', {
+        [file]: documents,
+      })
+    }
+    const weekly = ['2026-12-28 (-) 0/10 10% 晴']
+    const corrected = ['2026-12-28 --/-- 雨', '週間予報: 東京地方の降水確率 10% / 東京の気温 0/10']
+    assert.deepEqual(await row('2026-12-26T14:00:00+09:00', '100', '晴れ'), weekly)
+    assert.deepEqual(await row('2026-12-26T14:00:00+09:00', '300', '雨'), corrected)
+    assert.deepEqual(await row('2026-12-26T11:00:00+09:00', '300', '雨'), corrected)
+    assert.deepEqual(await row('2026-12-26T05:00:00+09:00', '300', '雨'), weekly)
+  })
+
+  /** 1行目と、週間予報の後の行。 */
+  async function namesAt(time: string, name: string, documents = wide.documents) {
+    const { answer, state } = setup({ documents })
+    state.now = Date.parse(time)
+    const lines = (await answer(name))?.split('\n') ?? []
+    const last = lines.findLastIndex((line) => /^\d{4}-/.test(line))
+    return [
+      lines[0]?.replace(/の天気です！ \(気象庁情報\)$/, ''),
+      lines[last + 1]?.startsWith('---') ? undefined : lines[last + 1],
+    ]
+  }
+
+  it('週間予報の区域が聞かれた場所と違えば、週間予報の後に区域を示す', async () => {
+    const cases = {
+      北海道帯広市: '週間予報は釧路・根室・十勝地方、気温は釧路の予想です',
+      北海道釧路市: '週間予報は釧路・根室・十勝地方の予報です',
+      岩手県宮古市: '週間予報は沿岸の予報です',
+      // 地名から県が分からなければ県名を付ける
+      宮古駅: '週間予報は岩手県沿岸の予報です',
+      大分県佐伯市: '週間予報は大分県、気温は大分の予想です',
+    }
+    for (const time of ['2026-12-30T17:30:00+09:00', '2026-12-31T00:30:00+09:00']) {
+      for (const [name, expected] of Object.entries(cases)) {
+        assert.deepEqual(await namesAt(time, name), [name, expected], `${time} ${name}`)
+      }
+    }
+    assert.deepEqual(
+      await namesAt('2026-12-31T06:00:00+09:00', '北海道帯広市', morningDocuments()),
+      ['北海道帯広市', cases.北海道帯広市]
+    )
+    assert.equal(
+      (await rowsAt('2026-12-30T17:30:00+09:00', '宮古駅', '2027-01-01'))[1],
+      '週間予報: 岩手県沿岸の降水確率 60% / 宮古の気温 -5/7'
+    )
+  })
+
+  it('都道府県を聞かれたら、予報が一部のものであるときだけ区域を添える', async () => {
+    const time = '2026-12-30T17:30:00+09:00'
+    assert.deepEqual(await namesAt(time, '北海道'), [
+      '北海道（石狩地方）',
+      '週間予報は石狩・空知・後志地方の予報です',
+    ])
+    assert.deepEqual(await namesAt(time, '奈良県'), [
+      '奈良県（北部）',
+      '週間予報は奈良県の予報です',
+    ])
+    assert.deepEqual(await namesAt(time, '岩手県'), ['岩手県（内陸）', undefined])
+    assert.deepEqual(await namesAt(time, '大阪府'), ['大阪府', undefined])
+    const prefecture = async (title: string, base: string) => {
+      const place = fixture.places[base] ?? assert.fail()
+      fixture.places[title] = { ...place, title }
+      const { weather } = setup()
+      const report = await weather.getForecast(title)
+      delete fixture.places[title]
+      return report?.locationTitle
+    }
+    assert.equal(await prefecture('東京都', '東京都千代田区'), '東京都（東京地方）')
+    assert.equal(await prefecture('沖縄県', '沖縄県那覇市'), '沖縄県（本島中南部）')
+  })
+
+  it('季節によって週間予報の区域が県全体にまとまれば、一次細分区域の天気を残す', async () => {
+    const file = 'forecast/data/forecast/040000.json'
+    const documents = structuredClone(fixture.documents[file]) as [
+      unknown,
+      { timeSeries: { areas: { area: { code: string; name: string } }[] }[] },
+    ]
+    const [weekly] = documents[1].timeSeries
+    // 東部の行だけを残して宮城県とする
+    weekly?.areas.splice(1)
+    Object.assign(weekly?.areas[0]?.area ?? assert.fail(), { code: '040000', name: '宮城県' })
+    const rows = await rowsAt('2026-12-26T12:30:00+09:00', '宮城県白石市', '2026-12-28', {
+      [file]: documents,
+    })
+    assert.deepEqual(rows, [
+      '2026-12-28 --/-- くもり　一時　雪',
+      '週間予報: 宮城県の降水確率 40% / 仙台の気温 -1/8',
+    ])
+  })
+
+  it('補う週間予報の値が欠けていれば、ある値だけを書く', async () => {
+    const file = 'forecast/data/forecast/014100.json'
+    const row = async (pop: string, temperature: string) => {
+      const documents = structuredClone(wide.documents[file]) as [
+        unknown,
+        { timeSeries: { areas: Record<string, string[]>[] }[] },
+      ]
+      const [weather, temperatures] = documents[1].timeSeries.map(({ areas }) => areas[0])
+      if (weather?.pops) weather.pops[1] = pop
+      if (temperatures?.tempsMin) temperatures.tempsMin[1] = temperature
+      if (temperatures?.tempsMax) temperatures.tempsMax[1] = temperature
+      const rows = await rowsAt('2026-12-30T17:30:00+09:00', '北海道帯広市', '2027-01-01', {
+        ...wide.documents,
+        [file]: documents,
+      })
+      return rows[1]
+    }
+    assert.equal(await row('60', ''), '週間予報: 釧路・根室・十勝地方の降水確率 60%')
+    assert.equal(await row('', '3'), '週間予報: 釧路の気温 3/3')
+    assert.equal(await row('', ''), '降水確率: ---- / ---- / ---- / ----')
   })
 
   it('週間予報がなければ、明後日は府県天気予報の天気を使う', async () => {
