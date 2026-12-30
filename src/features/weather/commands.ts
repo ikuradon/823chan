@@ -152,18 +152,22 @@ export function formatForecast(report: ForecastReport): string {
       }/${forecast.maximumTemperature} ${forecast.precipitationProbability}% ${weather}`
     )
   }
-  if (report.longForecastArea !== null && report.longForecasts.length > 0) {
-    lines.push(
-      report.longForecastPoint === null
-        ? `週間予報は${report.longForecastArea}の予報です`
-        : `週間予報は${report.longForecastArea}、気温は${report.longForecastPoint}の予想です`
-    )
-  } else if (
-    report.longForecastPoint !== null &&
-    report.longForecasts.length > 0 &&
-    (report.longForecastPoint !== report.shortForecastPoint || report.shortForecasts.length === 0)
-  ) {
-    lines.push(`気温は${report.longForecastPoint}の予想です`)
+  if (report.longForecasts.length > 0) {
+    const { longForecastArea: area, shortForecastPoint, shortForecasts } = report
+    // 上の日と同じ地点なら、もう書いてある
+    const point =
+      shortForecasts.length > 0 && report.longForecastPoint === shortForecastPoint
+        ? null
+        : report.longForecastPoint
+    if (area !== null) {
+      lines.push(
+        point === null
+          ? `週間予報は${area}の予報です`
+          : `週間予報は${area}、気温は${point}の予想です`
+      )
+    } else if (point !== null) {
+      lines.push(`気温は${point}の予想です`)
+    }
   }
   if (report.overview !== null) lines.push('---------------', report.overview)
   return lines.join('\n')

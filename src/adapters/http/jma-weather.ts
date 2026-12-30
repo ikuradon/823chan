@@ -200,7 +200,7 @@ export class JmaWeatherProvider implements WeatherProvider {
       ),
       shortForecastPoint: pointName(temperatures, point),
       longForecastPoint: pointName(findSeries(weekly, 'tempsMin'), weekPoint),
-      longForecastArea: weekArea === area.class10 || weekAreaName === '' ? null : weekAreaName,
+      longForecastArea: weekArea === area.class10 ? null : weekAreaName,
       overview,
     }
   }
@@ -374,9 +374,7 @@ function forecastTitle(title: string, { class10s }: AreaTables, class10: string)
 
 /** 「沿岸」「南部」だけではどこか分からないので、地名から府県が分からなければ府県名を付ける。 */
 function fullAreaName(name: string, prefecture: string, title: string): string {
-  return name === '' || /[都道府県）]$|地方|諸島/.test(name) || title.includes(prefecture)
-    ? name
-    : `${prefecture}${name}`
+  return /[都道府県]$|地方/.test(name) || title.includes(prefecture) ? name : `${prefecture}${name}`
 }
 
 function nameOf(table: Record<string, unknown>, code: string): string {

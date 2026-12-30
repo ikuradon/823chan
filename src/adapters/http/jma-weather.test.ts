@@ -267,16 +267,8 @@ describe('JmaWeatherProvider forecast', () => {
     }
   })
 
-  it('発表の前後と0時を過ぎても、府県天気予報にある日は聞かれた場所の天気にする', async () => {
-    const day = '2027-01-01'
-    const evening = await rowsAt('2026-12-30T17:00:00+09:00', '北海道帯広市', day)
-    assert.match(evening[0] ?? '', /ふぶく$/)
-    // 0時からは17時発表の3日目が「明日」になる
-    for (const time of ['2026-12-30T23:59', '2026-12-31T00:00', '2026-12-31T04:59']) {
-      assert.deepEqual(await rowsAt(`${time}:00+09:00`, '北海道帯広市', day), evening, time)
-    }
-
-    // 5時発表の形: 府県天気予報は今日と明日だけ、週間予報は前日17時のまま
+  /** 5時発表の形: 府県天気予報は今日と明日だけ、週間予報は前日17時のまま。 */
+  function morningDocuments(): Record<string, unknown> {
     const file = 'forecast/data/forecast/014100.json'
     const [short, weekly] = structuredClone(wide.documents[file]) as [
       { reportDatetime: string; timeSeries: Record<string, unknown>[] },
@@ -296,7 +288,7 @@ describe('JmaWeatherProvider forecast', () => {
       .map((hour) => `2026-12-31T${hour}:00:00+09:00`)
       .concat(['00', '06', '12', '18'].map((hour) => `2027-01-01T${hour}:00:00+09:00`))
     for (const area of pops.areas) area.pops = ['10', '50', '60', '70', '60', '50', '40']
-    const morning = {
+    return {
       ...wide.documents,
       [file]: [
         {
@@ -307,6 +299,18 @@ describe('JmaWeatherProvider forecast', () => {
         weekly,
       ],
     }
+  }
+
+  it('発表の前後と0時を過ぎても、府県天気予報にある日は聞かれた場所の天気にする', async () => {
+    const day = '2027-01-01'
+    const evening = await rowsAt('2026-12-30T17:00:00+09:00', '北海道帯広市', day)
+    assert.match(evening[0] ?? '', /ふぶく$/)
+    // 0時からは17時発表の3日目が「明日」になる
+    for (const time of ['2026-12-30T23:59', '2026-12-31T00:00', '2026-12-31T04:59']) {
+      assert.deepEqual(await rowsAt(`${time}:00+09:00`, '北海道帯広市', day), evening, time)
+    }
+
+    const morning = morningDocuments()
     for (const time of ['2026-12-31T05:00', '2026-12-31T10:59']) {
       const at = (date: string) => rowsAt(`${time}:00+09:00`, '北海道帯広市', date, morning)
       assert.deepEqual(await at(day), [
@@ -370,12 +374,15 @@ describe('JmaWeatherProvider forecast', () => {
       宮古駅: '週間予報は岩手県沿岸の予報です',
       大分県佐伯市: '週間予報は大分県、気温は大分の予想です',
     }
-    // 5時から11時も、週間予報の部分は前日17時のまま
-    for (const time of ['2026-12-30T17:30:00+09:00', '2026-12-31T06:00:00+09:00']) {
+    for (const time of ['2026-12-30T17:30:00+09:00', '2026-12-31T00:30:00+09:00']) {
       for (const [name, expected] of Object.entries(cases)) {
         assert.deepEqual(await namesAt(time, name), [name, expected], `${time} ${name}`)
       }
     }
+    assert.deepEqual(
+      await namesAt('2026-12-31T06:00:00+09:00', '北海道帯広市', morningDocuments()),
+      ['北海道帯広市', cases.北海道帯広市]
+    )
     assert.equal(
       (await rowsAt('2026-12-30T17:30:00+09:00', '宮古駅', '2027-01-01'))[1],
       '週間予報: 岩手県沿岸の降水確率 60% / 宮古の気温 -5/7'
