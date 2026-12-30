@@ -18,6 +18,7 @@ import {
 import { startBot, type ProcessController } from '@/runtime/bot.js'
 import { createShutdownController, SHUTDOWN_DRAIN_TIMEOUT_MS } from '@/runtime/shutdown.js'
 import { registerSubscriptions } from '@/runtime/subscriptions.js'
+import { RelayPublishError } from '@/ports/relay-client.js'
 import type {
   RelayClient,
   RelayConnectionState,
@@ -65,6 +66,7 @@ describe('runtime subscriptions', () => {
       botPublicKey: 'bot',
       startedAtUnixTime: 990,
       requestShutdown: () => undefined,
+      saveState: () => undefined,
     })
 
     assert.deepEqual(relay.subscriptions[0]?.filters, [{ kinds: [1, 42], since: 1_000 }])
@@ -119,6 +121,7 @@ describe('runtime subscriptions', () => {
       botPublicKey: 'bot',
       startedAtUnixTime: 990,
       requestShutdown: () => undefined,
+      saveState: () => undefined,
     })
 
     const running = relay.subscriptions[1]?.handlers.onEvent(event({ content: 'slow' }))
@@ -514,6 +517,54 @@ describe('runtime jobs', () => {
     )
     assert.equal(saves, 0)
     assert.equal(errors.length, 1)
+  })
+
+  it('リレーが断ったreminderは取り除き、一時的な失敗は1日まで送り直す', async () => {
+    const { state, run, replies, wait, fail } = reminderHarness(['blocked', 'busy', 'silent'])
+    fail('blocked', new RelayPublishError('relay-rejected', 'blocked: not allowed'))
+    fail('busy', new RelayPublishError('relay-rejected', 'rate-limited: slow down'))
+    fail('silent', new RelayPublishError('queue-expired', 'timeout'))
+    await run()
+    assert.deepEqual(names(state), ['busy', 'silent'])
+
+    wait(24 * 60 * 60 - 1)
+    await run()
+    assert.deepEqual(names(state), ['busy', 'silent'])
+    wait(1)
+    await run()
+    assert.deepEqual(names(state), [])
+    assert.equal(replies.length, 3 + 2 + 2)
+  })
+
+  it('reminderの送り直しは、10分の間は同じ時刻のeventにする', async () => {
+    const { run, replies, wait, fail } = reminderHarness(['silent'])
+    fail('silent', new RelayPublishError('queue-expired', 'timeout'))
+    await run()
+    wait(599)
+    await run()
+    wait(1)
+    await run()
+    assert.deepEqual(
+      replies.map(({ created_at }) => created_at - (replies[0]?.created_at ?? 0)),
+      [0, 0, 600]
+    )
+  })
+
+  it('多くのreminderは50件ずつ送り、送れない状態なら次の回に、まだ試していないものから送る', async () => {
+    const ids = Array.from({ length: 120 }, (_, index) => `${index}`)
+    const all = reminderHarness(ids)
+    await all.run()
+    assert.equal(all.peak(), 50)
+    assert.deepEqual(names(all.state), [])
+
+    const offline = reminderHarness(ids)
+    for (const id of ids) offline.fail(id, new RelayPublishError('queue-expired', 'timeout'))
+    await offline.run()
+    assert.equal(offline.replies.length, 50)
+    offline.wait(30)
+    await offline.run()
+    assert.equal(offline.replies[50]?.id, '50')
+    assert.equal(names(offline.state).length, 120)
   })
 
   it('3種類の日次rankingをpublishする', async () => {
@@ -912,6 +963,57 @@ describe('shutdown', () => {
     assert.equal(listeners.size, 0)
   })
 })
+
+function reminderHarness(ids: readonly string[]) {
+  const state = { system: createDefaultSystemState(), users: new Map() }
+  let now = 1_800_000_000
+  state.system.reminderList = ids.map((eventId) => ({
+    remindAt: now * 1_000 - 1,
+    eventId,
+    eventPubkey: 'author',
+    eventKind: 1,
+    eventTags: [],
+    content: '',
+  }))
+  const failures = new Map<string, Error>()
+  const replies: Event[] = []
+  let sending = 0
+  let peak = 0
+  return {
+    state,
+    replies,
+    peak: () => peak,
+    fail: (id: string, error: Error) => failures.set(id, error),
+    wait: (seconds: number) => {
+      now += seconds
+    },
+    run: () =>
+      runReminderDelivery({
+        state,
+        clock: { now: () => new Date(now * 1_000), unixTime: () => now },
+        logger: { info: () => undefined, error: () => undefined },
+        memoryStore: { load: () => state, save: () => undefined },
+        publisher: {
+          reply: async (_content, target, options) => {
+            assert.equal(options?.priority, true)
+            replies.push(target)
+            sending += 1
+            peak = Math.max(peak, sending)
+            await Promise.resolve()
+            sending -= 1
+            const failure = failures.get(target.id)
+            if (failure !== undefined) throw failure
+          },
+          post: async () => undefined,
+          reaction: async () => undefined,
+        },
+      }),
+  }
+}
+
+function names(state: { system: { reminderList: { eventId: string }[] } }): string[] {
+  return state.system.reminderList.map(({ eventId }) => eventId)
+}
 
 class FakeRelay implements RelayClient {
   readonly subscriptions: Array<{

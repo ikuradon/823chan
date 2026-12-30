@@ -4,11 +4,22 @@ import * as nip19 from 'nostr-tools/nip19'
 
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
 import type { Reminder } from '@/core/state.js'
+import type { Logger } from '@/ports/logger.js'
 
 /** 日時を読む範囲の文字数。 */
 const MAX_DATE_TEXT_LENGTH = 500
+/** 新しく受け付けるときの上限。すでにある予定は、超えていても残す。 */
+const MAX_REMINDERS_PER_USER = 20
+const MAX_REMINDERS = 2_000
+const FAILED = '正しく処理できませんでした…'
 
-export function createReminderCommands(): CommandDefinition[] {
+export interface ReminderCommandDependencies {
+  logger: Logger
+}
+
+export function createReminderCommands(
+  dependencies: ReminderCommandDependencies
+): CommandDefinition[] {
   return [
     defineCommand({
       name: 'reminder',
@@ -21,14 +32,22 @@ export function createReminderCommands(): CommandDefinition[] {
         return match?.[1] ?? null
       },
       handle: async (context, command) => {
-        const message = executeReminderCommand(
-          command,
-          context.event,
-          context.system.reminderList,
-          context.clock.now()
-        )
-        context.system.reminderList = message.reminders
-        await context.reply(message.content)
+        const { system } = context
+        const before = system.reminderList
+        const result = executeReminderCommand(command, context.event, before, context.clock.now())
+        let { content } = result
+        if (result.reminders !== before) {
+          // 「お知らせします」と答えた予定が再起動で消えないよう、答える前に保存する
+          system.reminderList = result.reminders
+          try {
+            context.saveState()
+          } catch (error) {
+            system.reminderList = before
+            dependencies.logger.error('reminderの保存に失敗しました', error)
+            content = FAILED
+          }
+        }
+        await context.reply(content)
         return 'handled'
       },
     }),
@@ -43,7 +62,7 @@ export function executeReminderCommand(
     kind: number
     tags: string[][]
   },
-  reminders: readonly Reminder[],
+  reminders: Reminder[],
   now: Date
 ): { content: string; reminders: Reminder[] } {
   if (/^list$/i.test(command)) {
@@ -59,7 +78,7 @@ export function executeReminderCommand(
                 )}`
             )
             .join('\n')}\n`
-    return { content, reminders: [...reminders] }
+    return { content, reminders }
   }
 
   const deleteMatch = command.match(/^del\s(.+)$/i)
@@ -69,10 +88,10 @@ export function executeReminderCommand(
       (reminder) => !(reminder.eventPubkey === event.pubkey && reminder.eventId === query)
     )
     return {
-      content: `指定されたノート( nostr:${nip19.noteEncode(
+      content: `指定されたノート( nostr:${encodeNote(
         query
       )} )宛てにあなたが作成した通知を全て削除しました！`,
-      reminders: remaining,
+      reminders: remaining.length === reminders.length ? reminders : remaining,
     }
   }
 
@@ -88,9 +107,22 @@ export function executeReminderCommand(
 
   if (remindAt <= now) {
     return {
-      content: '正しく処理できませんでした…',
-      reminders: [...reminders],
+      content: FAILED,
+      reminders,
     }
+  }
+
+  if (
+    reminders.filter(({ eventPubkey }) => eventPubkey === event.pubkey).length >=
+    MAX_REMINDERS_PER_USER
+  ) {
+    return {
+      content: `リマインダは1人${MAX_REMINDERS_PER_USER}件までです…\n「remind list」で確認して、いらないものを「remind del」で消してください！`,
+      reminders,
+    }
+  }
+  if (reminders.length >= MAX_REMINDERS) {
+    return { content: 'リマインダがいっぱいで登録できませんでした…', reminders }
   }
 
   return {
@@ -113,9 +145,25 @@ function decodeEventId(value: string): string {
   if (!nip19.BECH32_REGEX.test(value)) {
     return value
   }
-  const decoded = nip19.decode(value).data
+  const decoded = decodeBech32(value)
   if (typeof decoded !== 'string') {
     throw new Error('note IDの形式が不正です')
   }
   return decoded
+}
+
+function decodeBech32(value: string): unknown {
+  try {
+    return nip19.decode(value).data
+  } catch {
+    // 元のerrorには入力された文が入っているので、引き継がない
+    return undefined
+  }
+}
+
+function encodeNote(eventId: string): string {
+  if (!/^[0-9a-f]{64}$/i.test(eventId)) {
+    throw new Error('note IDの形式が不正です')
+  }
+  return nip19.noteEncode(eventId)
 }

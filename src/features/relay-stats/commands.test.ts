@@ -91,6 +91,7 @@ function harness() {
       },
       react: async () => undefined,
       requestShutdown: () => undefined,
+      saveState: () => undefined,
     }
     await dispatchCommands(commands, context)
     return replies

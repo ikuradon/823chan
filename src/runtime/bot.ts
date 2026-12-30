@@ -111,6 +111,7 @@ export async function startBot(dependencies: BotDependencies): Promise<void> {
       botPublicKey: dependencies.botPublicKey,
       startedAtUnixTime,
       requestShutdown: () => shutdownAndExit('command'),
+      saveState: () => dependencies.memoryStore.save(state),
     })
   } catch (error) {
     removeProcessListeners()

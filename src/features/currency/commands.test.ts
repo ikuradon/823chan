@@ -123,6 +123,7 @@ function harness(currencyData?: CurrencyData) {
         },
         react: async () => undefined,
         requestShutdown: () => undefined,
+        saveState: () => undefined,
       })
       return replies.join('\n---\n')
     },

@@ -2,7 +2,7 @@ import type { Event } from 'nostr-tools/core'
 import type { Filter } from 'nostr-tools/filter'
 
 import type { Clock } from '@/core/clock.js'
-import type { CommandDefinition } from '@/core/command.js'
+import type { CommandContext, CommandDefinition } from '@/core/command.js'
 import { dispatchCommands } from '@/core/dispatcher.js'
 import type { RandomSource } from '@/core/random.js'
 import { type BotState, createDefaultUserState } from '@/core/state.js'
@@ -23,6 +23,7 @@ export interface SubscriptionDependencies {
   botPublicKey: string
   startedAtUnixTime: number
   requestShutdown(): void
+  saveState(): void
 }
 
 export const SUBSCRIPTION_EVENT_KINDS = [1, 42] as const
@@ -210,7 +211,7 @@ async function handleCommandEvent(
     // 答えている間に同じ人から次のeventが来ても、同じstateを使う
     dependencies.state.users.set(event.pubkey, user)
     let shutdownRequested = false
-    const outcome = await dispatchCommands(dependencies.commands, {
+    const context: CommandContext = {
       event,
       system: dependencies.state.system,
       user,
@@ -221,21 +222,10 @@ async function handleCommandEvent(
       requestShutdown: () => {
         shutdownRequested = true
       },
-    })
-
-    if (outcome === 'skipped') {
-      await handleUnknownCommand({
-        event,
-        system: dependencies.state.system,
-        user,
-        clock: dependencies.clock,
-        random: dependencies.random,
-        reply: (content) => dependencies.publisher.reply(content, event),
-        react: (content) => dependencies.publisher.reaction(content, event),
-        requestShutdown: () => {
-          shutdownRequested = true
-        },
-      })
+      saveState: () => dependencies.saveState(),
+    }
+    if ((await dispatchCommands(dependencies.commands, context)) === 'skipped') {
+      await handleUnknownCommand(context)
     }
     if (shutdownRequested) {
       dependencies.requestShutdown()

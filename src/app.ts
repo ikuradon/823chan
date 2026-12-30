@@ -65,6 +65,7 @@ export async function main(): Promise<void> {
       adminHex: config.adminHex,
     },
     currency: { rates: new CoinGeckoCurrencyRateProvider(http) },
+    reminder: { logger: consoleLogger },
     search: {
       calculator: new WorkerCalculator(),
       search: new ArgusNoteSearch(http, config.searchApiUrl, { logger: consoleLogger }),
