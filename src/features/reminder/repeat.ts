@@ -47,9 +47,16 @@ const WEEKLY = new RegExp(
 )
 const MONTHLY = new RegExp(`^毎月の?\\s?(?:(${NUMBER})日|(?:月末|末日?|最終日))`)
 
+/** 「毎朝」「毎晩」と一緒に書いてもよい言葉。 */
+const SAME_HALF: Readonly<Record<string, RegExp>> = {
+  朝: /^(?:午前|早朝|明け方|朝)$/,
+  晩: /^(?:午後|夜|晩|夜中|真夜中|深夜)$/,
+  夜: /^(?:午後|夜|晩|夜中|真夜中|深夜)$/,
+}
 /** 「平日のみ」「月曜は除く」「と 木曜の8時」。くり返す日の続きなので、知らせる文とは決めない。 */
 const LIMITS = new RegExp(
-  `(?:平日|土日|週末|祝日|休日|${DAY}曜日?|${NUMBER}日)[はをの]?\\s?(?:のみ|だけ|以外|除|抜き|休み|なし)` +
+  `(?:平日|土日|週末|祝日|休日|${DAY}曜日?|${NUMBER}日)[はを]?\\s?(?:のみ|だけ|以外|除(?:く|いて|き)|抜き|抜かして|飛ばして|お?休み|なし|不要|いらない)` +
+    `(?=$|[\\s、。,)!?]|です|で(?:す|お願い))` +
     `|^(?:と|や|&|\\+|・)(?:\\s|\\d|${DAY}曜|毎|平日)`
 )
 
@@ -71,7 +78,9 @@ export function readRepeatPhrase(source: string): RepeatPhrase | undefined {
   if (tail === undefined || tail.deadline || LIMITS.test(toHalfWidth(tail.text))) return undefined
   // 「毎朝晩」「毎朝 夕方」は、どちらかだけにしない
   const period = clocked?.clock.period
-  if (period !== undefined && head.period !== undefined && period !== head.period) return undefined
+  if (period !== undefined && head.period !== undefined) {
+    if (!SAME_HALF[head.period]!.test(period)) return undefined
+  }
   const clock =
     clocked === undefined
       ? head.period === undefined

@@ -152,6 +152,8 @@ describe('command registry', () => {
       ['remind 毎週月曜の8時 ゴミ出し', ['reminder']],
       ['毎週月曜の8時に教えて ゴミ出し', ['reminder']],
       ['毎朝7時に起こして', ['reminder']],
+      ['毎朝午前7時に起こして', ['reminder']],
+      ['10分後に教えて といれ掃除', ['reminder']],
       ['todo', ['todo']],
       ['TODO: 牛乳を買う', ['todo']],
       ['やぶみちゃん todo1できた！', ['todo']],

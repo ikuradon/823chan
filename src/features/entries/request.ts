@@ -17,19 +17,22 @@ const KEYWORDS: Readonly<Record<EntryKind, RegExp>> = {
 }
 const MARKS = '[\\s、。,.!?~〜ー…]*'
 const FINISH =
-  '(?:でき(?:た|ました)|(?:終|お)わ(?:った|りました|り)|完了(?:しました|した)?|済み?|やった|やりました|done)'
+  /^(?:でき(?:ました|た)|(?:終|お)わ(?:りました|った|り)|完了(?:しました|した)?|済み?|やりました|やった|done)/i
 const REMOVE =
-  '(?:(?:消|け)して(?:ください|ほしい)?|消す|削除(?:してください|して|する)?|取り消して|取り消し|やめた|delete|del|remove)'
-/** 頼みのあとは、終わりか、「！やったー」「 ありがとう」のような言葉だけ。「できた？」は頼みではない。 */
-const DONE =
-  '(?:です|よ|ね)?[~〜ー]*(?:[\\s。、.,!~〜ー…\\p{Extended_Pictographic}]*$|[。!…\\p{Extended_Pictographic}][^\\d?]*$|[\\s、]+ありがと[^\\d?]*$)'
+  /^(?:(?:消|け)して(?:ください|ほしい)?|消す|削除(?:してください|して|する)?|取り消して|取り消し|やめた|delete|del|remove)/i
+/** 「できた」「消して」に添えてよい言葉。ほかの言葉があれば、別の用事かもしれないので聞き返す。 */
+const ASIDE =
+  /^(?:[\s、。,.!~〜ー…♪☆★()^_;・w笑]|(?![❓❔⁉])\p{Extended_Pictographic}|\u200d|\ufe0f|\p{Emoji_Modifier}|です|よ|ね|ぞ|ありがとう?(?:ございます|ございました)?|やった|わーい|お?疲れた|(?:お願い|おねがい)(?:します)?|よろしく(?:お願いします)?|やぶみちゃん|やぶみん|823chan)*$/iu
+const PEOPLE = /(?:nostr:)?(?:npub|nprofile)1[02-9ac-hj-np-z]+/gi
 const NUMBER = '(\\d{1,6})\\s?(?:番目?)?'
+/** 「1」「2番を」「1と2」。 */
+const NUMBERS = /^(?:\d{1,6}(?:番目?)?[\s、,とをはが]*)+/
 const LIST = new RegExp(
   `^を?(?:(?:一覧|リスト|list)(?:を?(?:見せて|みせて|教えて))?|見せて|みせて|教えて)?\\s*(?:(\\d{1,3})(?:ページ)?)?${MARKS}$`,
   'i'
 )
 const SHOW = new RegExp(
-  `^${NUMBER}(?:を?\\s?(?:見せて|みせて|教えて)|の?\\s?(?:全文|全部|中身|詳しく|くわしく|読んで))?${MARKS}$`
+  `^${NUMBER}[のを]?\\s?(?:全文|全部|中身|詳しく|くわしく)?を?(?:見せて|みせて|教えて|読んで)?${MARKS}$`
 )
 const SEARCH = /^(?:探|さが)して[\s、,:]+(.+)$/
 const SEARCH_AFTER = new RegExp(`^(.+?)(?:を|\\s)\\s*(?:探|さが)して${MARKS}$`)
@@ -50,14 +53,18 @@ export function readEntryRequest(
   const start = keyword + /^[\s、。,.:!?]*/.exec(text.slice(keyword))![0].length
   const end = withoutLastCalls(text, botPublicKey)
 
-  const operation = readOperation(text.slice(start, Math.max(start, end)), kind)
+  const operation = readOperation(text.slice(start, Math.max(start, end)), kind, botPublicKey)
   if (operation !== undefined) return operation
   // 「todo2つ」のように続けて書いたもの
   if (start === keyword || CHAT.test(text.slice(start))) return null
   return { type: 'add', text: source.slice(start, end) }
 }
 
-function readOperation(text: string, kind: EntryKind): EntryRequest | undefined {
+function readOperation(
+  text: string,
+  kind: EntryKind,
+  botPublicKey: string
+): EntryRequest | undefined {
   if (text.length > 200) return undefined
   const isTodo = kind === 'todo'
   const shown = SHOW.exec(text)
@@ -65,29 +72,42 @@ function readOperation(text: string, kind: EntryKind): EntryRequest | undefined 
   const listed = LIST.exec(text)
   if (listed !== null) return { type: 'list', page: Math.max(1, Number(listed[1] ?? 1)) }
 
-  for (const [type, word] of [...(isTodo ? [['finish', FINISH]] : []), ['remove', REMOVE]]) {
-    const match =
-      new RegExp(`^${NUMBER}[をはが]?\\s*${word}${DONE}`, 'iu').exec(text) ??
-      new RegExp(`^${word}${MARKS}${NUMBER}${MARKS}$`, 'iu').exec(text)
-    if (match !== null) return { type: type as 'finish' | 'remove', number: Number(match[1]) }
-    // 「1 2 できた」「1 できた、2も」「1 削除 ボタンを作る」は、何も消さずに聞き返す
-    if (
-      new RegExp(`^${word}${MARKS}$`, 'iu').test(text) ||
-      new RegExp(
-        `^(?:${NUMBER}[\\s、,と]+){0,20}${NUMBER}[をはが]?\\s*${word}(?:です|よ|ね)?(?=[\\s、。,.!?~〜ー…])`,
-        'iu'
-      ).test(text) ||
-      new RegExp(`^(?:${NUMBER}[\\s、,と]+){1,20}${NUMBER}[をはが]?\\s*${word}${DONE}`, 'iu').test(
-        text
-      )
-    ) {
-      return { type: 'which' }
-    }
-  }
+  const request =
+    (isTodo ? readChange(text, 'finish', FINISH, botPublicKey) : undefined) ??
+    readChange(text, 'remove', REMOVE, botPublicKey)
+  if (request !== undefined) return request
   if (isTodo) return undefined
   if (new RegExp(`^(?:探|さが)して${MARKS}$`).test(text)) return { type: 'search', words: '' }
   const words = (SEARCH.exec(text) ?? SEARCH_AFTER.exec(text))?.[1]
   return words === undefined ? undefined : { type: 'search', words: words.trim() }
+}
+
+/** 「1 できた」「できた 1」。番号が1つで、ほかに用事が書かれていないときだけ、頼みとして読む。 */
+function readChange(
+  text: string,
+  type: 'finish' | 'remove',
+  words: RegExp,
+  botPublicKey: string
+): EntryRequest | undefined {
+  let numbers = NUMBERS.exec(text)?.[0] ?? ''
+  let rest = text.slice(numbers.length)
+  const word = words.exec(rest)?.[0]
+  if (word === undefined) return undefined
+  rest = rest.slice(word.length)
+  if (numbers === '') {
+    const gap = /^[\s、。,.!:]*/.exec(rest)![0].length
+    numbers = NUMBERS.exec(rest.slice(gap))?.[0] ?? ''
+    if (numbers !== '') rest = rest.slice(gap + numbers.length)
+    // 「完了 報告」「消しゴム」は、番号のない別の文
+    else if (!ASIDE.test(rest)) return undefined
+  }
+  const aside = rest.replace(PEOPLE, (mention) => (isPerson(mention, botPublicKey) ? '' : mention))
+  const [number, ...others] = numbers.match(/\d+/g) ?? []
+  if (number !== undefined && others.length === 0 && ASIDE.test(aside)) {
+    return { type, number: Number(number) }
+  }
+  // 「1 できた人を数える」のように、言葉が続いているもの
+  return /^[\p{L}\p{N}]/u.test(aside) && !ASIDE.test(aside) ? undefined : { type: 'which' }
 }
 
 /** 終わりにあるbotの宛名と空白を除いた長さ。ほかの人への言及は、文の一部として残す。 */

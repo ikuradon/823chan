@@ -26,9 +26,14 @@ export function readDeadline(source: string, now: Date): Deadline {
   // 「牛乳を買う 明日の 18時まで」は、長く読めるほうを使う
   const text = toHalfWidth(source).trimEnd()
   const from = Math.max(0, text.length - 40)
+  let endsWithTime = false
   for (const { index, 0: gap } of text.slice(from).matchAll(/[\s、,]+/g)) {
     const last = readTimePhrase(text.slice(from + index + gap.length))
-    if (last?.deadline !== true || last.text !== '') continue
+    if (last === undefined || last.text !== '') continue
+    if (!last.deadline) {
+      endsWithTime = true
+      continue
+    }
     const before = source.slice(0, from + index).trim()
     return {
       status: 'found',
@@ -49,7 +54,8 @@ export function readDeadline(source: string, now: Date): Deadline {
   }
   return {
     status: 'none',
-    mentionsTime: (phrase !== undefined && phrase.text !== '') || TIME_BEFORE_UNTIL.test(text),
+    mentionsTime:
+      (phrase !== undefined && phrase.text !== '') || endsWithTime || UNREAD_TIME.test(text),
   }
 }
 
@@ -57,9 +63,10 @@ const TIME_WORD = new RegExp(
   `^(?:再?来週|今週|今?週末|再?来月|今月|再?来年|今年|年末|年内|年明け|毎|平日|${NUMBER}(?:分|時間|日|週間|[かヶケ]月|月|年))`
 )
 
-const TIME_BEFORE_UNTIL = new RegExp(
+/** お知らせする日時としては読まないが、期限らしい書き方。 */
+const UNREAD_TIME = new RegExp(
   `(?:${NUMBER}(?:時|じ|分|日|月)|時半|\\d:\\d\\d|曜日?|今日|きょう|明日|あした|明後日|あさって|今週|来週|週末|月末|今月|来月|年末|年内|正午|${PERIODS})(?:中|いっぱい)?まで` +
-    `|(?:時間|分|日|週間)以内|[日週月]中に`
+    `|(?:時間|分|日|週間)以内|[日週月年][中内](?=$|[に\\s、。,!?])|締め?切|〆切|しめきり|日締め`
 )
 
 function isAboutTime(text: string): boolean {
