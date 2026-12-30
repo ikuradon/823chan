@@ -145,6 +145,17 @@ adapters -> ports / core types
 
 commandの実行順と `runWhenAlreadyHandled` は外部挙動です。既存commandとの重複matchを確認せず順序を変更しないでください。
 
+## 上限と保存期間
+
+- 計算: 1秒で打ち切る
+- strfry: 同時に4つまで。`status` の結果は10分間、全員で共有する
+- 雨雲・ひまわりの画像: 新しく作るのは1分に10枚まで。作ってある画像は数えない
+- 為替: 聞かれたときに取得し、10分間使い回す
+- リマインダ: 新しく受け付けるのは1人20件、全体で2000件まで。元のnoteを本人が削除（kind 5）したら取り除く
+- 15分より先の日時のeventには答えない
+- Redis: `passport-<pubkey>` は有効期限の1日後に消える。`push-<pubkey>-<kind>` は利用者の設定なので期限をつけない
+- logとSentry: 投稿の本文、要求の中身、URLのpathは残さない
+
 ## State
 
 stateは `STATE_DB_FILE` のSQLiteに保存されます（`meta`／`system_state`／`reminders`／`users` table、`PRAGMA user_version` でschemaを管理）。`MEMORY_FILE` の `memory.json` は初回起動時の取込元にすぎず、取り込み後は更新されないため最新のstateではありません。旧JSONは `[key, value][]` 形式で、schema versionがないdataはversion 0として読み込み、現行version 1へnormalizeされます。application内では次の型として扱います。
@@ -155,5 +166,7 @@ interface BotState {
   users: Map<string, UserState>
 }
 ```
+
+`users` に保存するのは、カウント・ログインボーナス・残っている待ち時間のある利用者だけです。
 
 保存は1つのtransactionで全tableを書き換えるため、途中で失敗しても前回の状態が残ります。接続は終了処理の最後に閉じます。stateの形や取り込み処理を変更する場合は、`src/adapters/fixtures/legacy-memory.json`（実dataの形を保った匿名fixture）を使ったload/save compatibility testを先に追加してください。
