@@ -95,15 +95,19 @@ describe('feature pure functions', () => {
     }
 
     assert.match(
-      executeReminderCommand('list', eventData, reminders, new Date('2026-07-25T00:00:00+09:00'))
-        .content,
+      executeReminderCommand(
+        'list',
+        eventData,
+        { reminders, repeats: [] },
+        new Date('2026-07-25T00:00:00+09:00')
+      ).content,
       /nostr:note/
     )
     assert.deepEqual(
       executeReminderCommand(
         `del ${eventId}`,
         eventData,
-        reminders,
+        { reminders, repeats: [] },
         new Date('2026-07-25T00:00:00+09:00')
       ).reminders,
       []
@@ -117,14 +121,19 @@ describe('feature pure functions', () => {
     const long = executeReminderCommand(
       `tomorrow 7:00 ${'1 hour '.repeat(12_000)}`,
       target,
-      [],
+      { reminders: [], repeats: [] },
       now
     )
     assert.ok(performance.now() - startedAt < 3_000)
     assert.equal(long.reminders.length, 1)
 
     const message = 'お茶'.repeat(100)
-    const { reminders } = executeReminderCommand(`tomorrow 7:00!!!${message}`, target, [], now)
+    const { reminders } = executeReminderCommand(
+      `tomorrow 7:00!!!${message}`,
+      target,
+      { reminders: [], repeats: [] },
+      now
+    )
     assert.equal(reminders[0]?.remindAt, Date.parse('2026-07-26T07:00:00+09:00'))
     assert.equal(reminders[0]?.content, message)
   })

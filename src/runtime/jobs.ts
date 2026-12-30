@@ -4,8 +4,9 @@ import type { ScheduledTask, TaskFn, TaskOptions } from 'node-cron'
 import type { Event } from 'nostr-tools/core'
 
 import type { Clock } from '@/core/clock.js'
-import type { BotState, Reminder } from '@/core/state.js'
+import type { BotState } from '@/core/state.js'
 import { countUserEvents, generateRanking } from '@/features/relay-stats/commands.js'
+import { collectDeliveries, type Delivery, endSilentRepeats } from '@/runtime/deliveries.js'
 import type { Healthcheck, RelayQuery } from '@/ports/external-services.js'
 import type { Logger } from '@/ports/logger.js'
 import type { MemoryStore } from '@/ports/memory-store.js'
@@ -163,11 +164,11 @@ interface DeliveryAttempts {
 }
 
 /** 起動してからの配信の記録。保存しないので、停止中に時刻を過ぎた予定も送られる。 */
-const deliveryAttempts = new WeakMap<Reminder, DeliveryAttempts>()
+const deliveryAttempts = new WeakMap<object, DeliveryAttempts>()
 
 type ReminderDeliveryDependencies = Pick<
   JobDependencies,
-  'clock' | 'logger' | 'memoryStore' | 'publisher' | 'reminderDeletions' | 'state'
+  'clock' | 'logger' | 'memoryStore' | 'publisher' | 'relay' | 'reminderDeletions' | 'state'
 >
 
 export async function runReminderDelivery(
@@ -175,11 +176,13 @@ export async function runReminderDelivery(
 ): Promise<void> {
   const { state } = dependencies
   const current = dependencies.clock.now().getTime()
-  const lastAttempt = (reminder: Reminder) => deliveryAttempts.get(reminder)?.lastAt ?? 0
+  const status = dependencies.relay.getStatus()
+  if (dependencies.reminderDeletions.isReady() && endSilentRepeats(state, current, status)) {
+    dependencies.memoryStore.save(state)
+  }
+  const lastAttempt = ({ source }: Delivery) => deliveryAttempts.get(source)?.lastAt ?? 0
   // 送れなかったものがほかを待たせないよう、まだ試していないものから送る
-  const due = state.system.reminderList
-    .filter((reminder) => reminder.remindAt <= current)
-    .sort((a, b) => lastAttempt(a) - lastAttempt(b))
+  const due = collectDeliveries(state, current).sort((a, b) => lastAttempt(a) - lastAttempt(b))
 
   for (let start = 0; start < due.length; start += REMINDER_BATCH_SIZE) {
     if (!dependencies.reminderDeletions.isReady()) {
@@ -187,15 +190,16 @@ export async function runReminderDelivery(
     }
     const batch = due
       .slice(start, start + REMINDER_BATCH_SIZE)
-      .filter((reminder) => state.system.reminderList.includes(reminder))
+      .filter((delivery) => delivery.isPending())
     const outcomes = await Promise.all(
-      batch.map((reminder) => deliverReminder(reminder, dependencies))
+      batch.map((delivery) => deliverReminder(delivery, dependencies))
     )
-    const finished = new Set(batch.filter((_, index) => outcomes[index] !== 'retry'))
-    if (finished.size > 0) {
-      state.system.reminderList = state.system.reminderList.filter(
-        (reminder) => !finished.has(reminder)
-      )
+    if (outcomes.some((outcome) => outcome !== 'retry')) {
+      const now = dependencies.clock.now()
+      batch.forEach((delivery, index) => {
+        const outcome = outcomes[index]
+        if (outcome !== 'retry') delivery.finish(now, outcome === 'delivered')
+      })
       dependencies.memoryStore.save(state)
     } else if (batch.length > 0) {
       // リレーに送れない状態なので、残りは次の回にする
@@ -205,11 +209,11 @@ export async function runReminderDelivery(
 }
 
 async function deliverReminder(
-  reminder: Reminder,
+  { source, at, message }: Delivery,
   { clock, logger, publisher }: ReminderDeliveryDependencies
 ): Promise<'delivered' | 'abandoned' | 'retry'> {
   const now = clock.now().getTime()
-  const attempts = deliveryAttempts.get(reminder) ?? {
+  const attempts = deliveryAttempts.get(source) ?? {
     firstAt: now,
     lastAt: now,
     targetCreatedAt: clock.unixTime(),
@@ -218,18 +222,17 @@ async function deliverReminder(
   if (now - attempts.targetCreatedAt * 1_000 >= SAME_EVENT_MS) {
     attempts.targetCreatedAt = clock.unixTime()
   }
-  deliveryAttempts.set(reminder, attempts)
+  deliveryAttempts.set(source, attempts)
 
   const target: Event = {
-    id: reminder.eventId,
-    pubkey: reminder.eventPubkey,
-    kind: reminder.eventKind,
-    tags: reminder.eventTags,
+    id: source.eventId,
+    pubkey: source.eventPubkey,
+    kind: source.eventKind,
+    tags: source.eventTags,
     content: '',
     created_at: attempts.targetCreatedAt,
     sig: '',
   }
-  const message = reminder.content.length === 0 ? '((🔔))' : `((🔔)) ${reminder.content}`
   try {
     await publisher.reply(message, target, { priority: true })
     return 'delivered'
@@ -238,7 +241,7 @@ async function deliverReminder(
       isPermanentRejection(error) || now - attempts.firstAt >= REMINDER_RETRY_LIMIT_MS
     logger.error(
       abandoned ? 'reminderを配信できないため取り除きます' : 'reminderの配信に失敗しました',
-      { eventId: reminder.eventId, remindAt: reminder.remindAt, error }
+      { eventId: source.eventId, remindAt: at, error }
     )
     return abandoned ? 'abandoned' : 'retry'
   }

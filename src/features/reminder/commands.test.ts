@@ -138,6 +138,9 @@ describe('reminder command', () => {
       `remind 10分後 ラーメン\n\nメモ nostr:${secret}`,
       `${secret}\nremind 10分後 ラーメン`,
       `10分後に教えて ラーメン\n${secret}`,
+      // 見えない文字がはさまっているとき
+      `remind 10分後 ${[...secret].join('\u200b')}`,
+      `remind 毎日8時 ${[...secret].join('\ufe0f')}`,
     ]) {
       const answer = await ask(text)
       assert.match(answer, /^それは秘密鍵\(nsec\)みたいです/)
@@ -163,6 +166,50 @@ describe('reminder command', () => {
   })
 })
 
+describe('くり返しのリマインダ', () => {
+  const [MONDAY, WEEKDAYS] = ['remind 毎週月曜の8時 ゴミ出し', '平日の7時に教えて 起きる']
+
+  it('登録し、一覧に出し、削除できる', async () => {
+    const { ask, saves, system, user } = harness()
+    assert.equal(
+      await ask(MONDAY),
+      '毎週月曜 08:00 にお知らせします！\n次は 2026-07-27(月) 08:00 です。\n' +
+        '3か月お話がなければ止まります。やめるときは「remind list」から消せます！'
+    )
+    assert.match(await ask(WEEKDAYS), /^平日 07:00 にお知らせします！/)
+    assert.deepEqual(
+      system.repeats.map(({ content }) => content),
+      ['ゴミ出し', '起きる']
+    )
+    assert.equal(user.person?.lastTalkAt, NOW.getTime() / 1_000)
+    assert.match(
+      await ask('remind list'),
+      /\n毎週月曜 08:00 \(次は 2026-07-27 08:00\) => nostr:note1/
+    )
+    assert.doesNotMatch(await ask('remind list', 'other'), /note1/)
+    assert.match(await ask(`remind del ${'00'.repeat(32)}`, 'other'), /見つかりませんでした/)
+    assert.match(await ask(`remind del ${'00'.repeat(32)}`), /全て削除しました！$/)
+    assert.deepEqual([system.repeats, saves.length], [[], 3])
+  })
+
+  it('1人5件、全体で300件まで。1回だけのリマインダとは別に数える', async () => {
+    const { ask, system } = harness()
+    system.reminderList = reminders(20, () => 'author')
+    for (let index = 0; index < 5; index += 1) await ask(MONDAY)
+    assert.match(await ask(MONDAY), /^くり返しのリマインダは1人5件までです/)
+    assert.equal(system.repeats.length, 5)
+    system.repeats = Array.from({ length: 300 }, () => system.repeats[0]!)
+    assert.match(await ask(MONDAY, 'other'), /^くり返しのリマインダがいっぱい/)
+  })
+
+  it('保存できなければ、元に戻す', async () => {
+    const { ask, failSaving, system, user } = harness()
+    failSaving()
+    assert.equal(await ask(MONDAY), FAILED)
+    assert.deepEqual([system.repeats, user.person], [[], undefined])
+  })
+})
+
 function reminders(count: number, pubkey: (index: number) => string): Reminder[] {
   return Array.from({ length: count }, (_, index) => ({
     remindAt: NOW.getTime() + 1_000,
@@ -177,12 +224,14 @@ function reminders(count: number, pubkey: (index: number) => string): Reminder[]
 function harness() {
   const system = createDefaultSystemState()
   const saves: number[] = []
+  const user = createDefaultUserState()
   let failing = false
   const commands = createReminderCommands({
     logger: { info: () => undefined, error: () => undefined },
   })
   return {
     system,
+    user,
     saves,
     failSaving: () => {
       failing = true
@@ -201,7 +250,7 @@ function harness() {
       await dispatchCommands(commands, {
         event,
         system,
-        user: createDefaultUserState(),
+        user: pubkey === 'author' ? user : createDefaultUserState(),
         clock: { now: () => NOW, unixTime: () => NOW.getTime() / 1_000 },
         random: { next: () => 0 },
         reply: async (reply) => {

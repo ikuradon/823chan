@@ -16,6 +16,7 @@ import {
 } from '@/features/currency/commands.js'
 import { createCalendarCommands } from '@/features/calendar/commands.js'
 import { createChoiceCommands } from '@/features/choice/commands.js'
+import { createEntryCommands, entryPersonalData } from '@/features/entries/commands.js'
 import { createNostrIdCommands } from '@/features/nostr-id/commands.js'
 import { createPersonalDataCommands } from '@/features/personal-data/commands.js'
 import { createRelayStatsCommands } from '@/features/relay-stats/commands.js'
@@ -40,6 +41,7 @@ export interface CommandRegistryDependencies {
   search: SearchCommandDependencies
   weather: WeatherCommandDependencies
   relayQuery: RelayQuery
+  botPublicKey: string
   holidays: HolidayCalendar
   logger: Logger
 }
@@ -54,6 +56,7 @@ export function createCommandRegistry(
     ...createBasicCommands(dependencies.basic),
     ...createCurrencyCommands(dependencies.currency),
     ...createReminderCommands(dependencies.reminder),
+    ...createEntryCommands(dependencies),
     ...createWeatherCommands(dependencies.weather),
     requiredCommand(searchCommands, 'calculator'),
     requiredCommand(accessCommands, 'passport'),
@@ -69,6 +72,7 @@ export function createCommandRegistry(
       sources: [
         basicPersonalData,
         reminderPersonalData,
+        entryPersonalData,
         ...(keyValueStore === undefined ? [] : [createAccessPersonalData(keyValueStore)]),
       ],
     }),

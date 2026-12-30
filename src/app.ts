@@ -41,6 +41,7 @@ export async function main(): Promise<void> {
   const logger = createReportingLogger(consoleLogger)
   const clock = new SystemClock()
   const privateKey = hexToBytes(config.privateKeyHex)
+  const botPublicKey = getPublicKey(privateKey)
   const relay = new NostrRelayClient(config.relayUrl, { logger })
   const eventFactory = new EventFactory(privateKey, clock)
   const publisher = new NostrPublisher(relay, eventFactory, logger)
@@ -75,6 +76,7 @@ export async function main(): Promise<void> {
       logger,
     },
     relayQuery,
+    botPublicKey,
     holidays: new CabinetOfficeHolidayCalendar(http, logger),
     logger,
   })
@@ -90,7 +92,7 @@ export async function main(): Promise<void> {
     clock,
     random: systemRandom,
     logger,
-    botPublicKey: getPublicKey(privateKey),
+    botPublicKey,
     timezone: config.timezone,
   })
 }

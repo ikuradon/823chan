@@ -8,7 +8,12 @@ import { npubEncode } from 'nostr-tools/nip19'
 import { finalizeEvent } from 'nostr-tools/pure'
 
 import { defineCommand } from '@/core/command.js'
-import { type BotState, createDefaultSystemState, normalizeSystemState } from '@/core/state.js'
+import {
+  type BotState,
+  createDefaultSystemState,
+  createDefaultUserState,
+  normalizeSystemState,
+} from '@/core/state.js'
 import {
   JOB_SCHEDULES,
   registerJobs,
@@ -179,6 +184,47 @@ describe('eventの受付', () => {
     assert.deepEqual(system.handledEvents, [{ key: 'later', createdAt: 5_000 }])
     assert.ok(claimEvent(system, 'past', { created_at: 4_998 }, 4_999))
     assert.equal(system.handledEvents.length, 1)
+  })
+
+  it('くり返しのリマインダがある人だけ、話しかけた時刻を残す', async () => {
+    const { state, start } = subscriptionHarness()
+    const person = { noticeShown: true, lastTodo: 0, lastMemo: 0, lastTalkAt: 1 }
+    const repeat = {
+      eventId: 'r',
+      eventPubkey: 'a',
+      eventKind: 1,
+      eventTags: [],
+      rule: { weekdays: [1] },
+      hour: 8,
+      minute: 0,
+      nextAt: 0,
+      content: '',
+    }
+    state.system.repeats = [repeat]
+    for (const pubkey of ['a', 'b']) {
+      state.users.set(pubkey, { ...createDefaultUserState(), person })
+      await start().command({ id: pubkey, pubkey, content: 'ありがとう', created_at: 1_000 })
+    }
+    assert.equal(state.users.get('a')?.person?.lastTalkAt, 1_000)
+    assert.equal(state.users.get('b')?.person?.lastTalkAt, 1)
+
+    // 名前だけの呼びかけも、ほかの人への応答の直後で答えないときも数える
+    for (const [content, responseTimer, expected] of [
+      ['やぶみちゃん', 0, 1_000],
+      ['ヤッブミーン！', 0, 1_000],
+      ['やぶみちゃん', 999, 1_000],
+      ['こんにちは', 0, 1],
+    ] as const) {
+      state.users.set('a', { ...createDefaultUserState(), person })
+      state.system.responseTimer = responseTimer
+      await start().name({
+        id: `${content}${responseTimer}`,
+        pubkey: 'a',
+        content,
+        created_at: 1_000,
+      })
+      assert.equal(state.users.get('a')?.person?.lastTalkAt, expected, content)
+    }
   })
 
   it('自分の投稿のcommandには答えない', async () => {
@@ -445,6 +491,7 @@ describe('runtime jobs', () => {
 
     await runReminderDelivery({
       reminderDeletions: { isReady: () => true },
+      relay: { getStatus: () => relayStatus() },
       state,
       clock: { now: () => new Date(2_000), unixTime: () => 2 },
       logger: { info: () => undefined, error: () => undefined },
@@ -508,6 +555,7 @@ describe('runtime jobs', () => {
     const dependencies = {
       state,
       reminderDeletions: { isReady: () => true },
+      relay: { getStatus: () => relayStatus() },
       clock: { now: () => new Date(2_000), unixTime: () => 2 },
       logger: {
         info: () => undefined,
@@ -579,6 +627,7 @@ describe('runtime jobs', () => {
 
     await runReminderDelivery({
       reminderDeletions: { isReady: () => true },
+      relay: { getStatus: () => relayStatus() },
       state,
       clock: { now: () => new Date(2_000), unixTime: () => 2 },
       logger: {
@@ -1210,6 +1259,7 @@ function reminderHarness(ids: readonly string[]) {
     run: () =>
       runReminderDelivery({
         reminderDeletions: { isReady: () => ready },
+        relay: { getStatus: () => relayStatus() },
         state,
         clock: { now: () => new Date(now * 1_000), unixTime: () => now },
         logger: { info: () => undefined, error: () => undefined },

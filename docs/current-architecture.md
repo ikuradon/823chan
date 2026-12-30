@@ -1,6 +1,6 @@
 # Current Architecture
 
-更新日: 2026-12-30
+更新日: 2026-12-31
 
 ## 概要
 
@@ -39,7 +39,7 @@ importしただけではBotの起動、network接続、file writeを行わない
 - `dispatcher.ts`: registry順序と `runWhenAlreadyHandled` の適用
 - `state.ts`: `BotState` とlegacy dataのnormalize
 - `note-text.ts`: 全角と半角、呼びかけの除去、秘密鍵の見分け
-- `plain-text.ts`: 人が書いた短い文から、link・引用・hashtag・見えない文字を除く
+- `plain-text.ts`: 人が書いた短い文から、link・引用・hashtag・見えない文字を除くか、働かない形に変える
 - `personal-data.ts`: 利用者ごとの記録を、数えたり消したりするための形
 - `clock.ts`、`random.ts`: 時刻と乱数の差し替え境界
 - `safe-error.ts`: logとSentryに残してよいerrorの項目だけを取り出す
@@ -50,7 +50,8 @@ importしただけではBotの起動、network接続、file writeを行わない
 
 - `basic`: ping、dice、reaction、count、login bonus、time、help、unknown
 - `currency`: 通貨parse、rateの取得と使い回し、換算、message
-- `reminder`: 登録、一覧、削除。答える前に保存し、1人20件・全体2000件・文は200文字まで受け付ける。`japanese-time.ts` が日本語の日時を読み（文の形を読む部分と、今の時刻から日時にする部分に分ける）、読めなければ `time.ts` がchronoで英語を読む
+- `reminder`: 登録、一覧、削除。答える前に保存し、1人20件・全体2000件・文は200文字まで受け付ける。`japanese-time.ts` が日本語の日時を読み（文の形を読む部分と、今の時刻から日時にする部分に分ける）、読めなければ `time.ts` がchronoで英語を読む。`repeat.ts` はくり返しの日時、`deadline.ts` は「明日18時まで」を読む
+- `entries`: todoとメモ。`request.ts` が書き方を読み、`commands.ts` が答える前に保存する
 - `choice`: 選んで、順番
 - `nostr-id`: NostrのIDに書いてあることの読み取り。リレーには接続しない
 - `calendar`: 次の祝日、祝日までの日数
@@ -59,7 +60,7 @@ importしただけではBotの起動、network接続、file writeを行わない
 - `search`: calculator command、note検索
 - `relay-stats`: info、status（結果を10分間共有）、ranking、載せる名前
 - `access`: passport、push設定、reboot
-- `registry.ts`: 33 commandの実行順と、`PersonalDataSource` の一覧
+- `registry.ts`: 35 commandの実行順と、`PersonalDataSource` の一覧
 
 commandはconcrete `axios`、`Redis`、`fs`、`child_process`、`Relay` をimportしない。必要なI/Oはfactory引数としてportを受け取る。
 
@@ -96,7 +97,8 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 
 - `bot.ts`: connect、state load、job／subscription登録、signal wiring
 - `subscriptions.ts`: 名前応答とcommand eventの処理
-- `reminder-deletions.ts`: 元のnoteの削除（kind 5）によるreminderの取り除きと、削除の履歴の読み直し
+- `deliveries.ts`: 時刻が来たreminder、くり返し、todoを、送る文と送ったあとの処理にまとめる
+- `reminder-deletions.ts`: 元のnoteの削除（kind 5）によるreminder、くり返し、todo、メモの取り除きと、削除の履歴の読み直し
 - `handled-events.ts`: 受け付ける日時の範囲と、答え終えた先の日時のeventの記録
 - `jobs.ts`: ranking、state保存、reminder、healthcheck
 - `shutdown.ts`: job停止とdrain、保存、relay／Redis closeを一度だけ行う
@@ -123,7 +125,7 @@ shutdownは新規jobを停止し、実行中のevent handlerとjobを共通の�
 
 subscriptionのEOSEは再接続ごとに発生し得るため、利用者向けの「準備完了」投稿はruntime側で初回の一度だけに制限する。
 
-reminder配信はreminder単位で成功／失敗を記録し、成功分だけstateから除去して即時保存する。失敗分はstateへ残し、次回jobでretryする。50件ずつ送り、まだ試していないものを先にする。relayが断ったものと、起動してから1日送れなかったものは取り除く。元のnoteを本人が削除したreminderも取り除く。接続するたびに、そのとき残っているreminderについて削除の履歴を期間を限らずに読み、読み終える（EOSE）まで配信を待つ。読み終えた購読は次の接続まで開いておく。relayが応答しないときは接続から30秒で配信を始める。配信の途中で切断し、publishのqueueに残っていたreminderは、この確認を待たずに再接続後すぐ送る。
+くり返しは送り終えると今より後の次の日時に進み、todoはお知らせ済みの印をつけて残る。reminder配信はreminder単位で成功／失敗を記録し、成功分だけstateから除去して即時保存する。失敗分はstateへ残し、次回jobでretryする。50件ずつ送り、まだ試していないものを先にする。relayが断ったものと、起動してから1日送れなかったものは取り除く。元のnoteを本人が削除したreminderも取り除く。接続するたびに、そのとき残っているreminderについて削除の履歴を期間を限らずに読み、読み終える（EOSE）まで配信を待つ。読み終えた購読は次の接続まで開いておく。relayが応答しないときは接続から30秒で配信を始める。配信の途中で切断し、publishのqueueに残っていたreminderは、この確認を待たずに再接続後すぐ送る。
 
 ## State ownership
 
@@ -135,7 +137,7 @@ BotState
   users: Map<pubkey, UserState>
 ```
 
-command処理の前に `UserState` をusers mapへ入れ、続けて来たeventでも同じものを使う。答え終えた先の日時のeventは `meta` tableにJSONで保存し、日時が先のものは答える前に保存する。schema versionは変わらない。cron jobは `SystemState` のreminderを、換算commandはcurrency（聞かれたときに取得し10分間使い回す）を更新する。
+command処理の前に `UserState` をusers mapへ入れ、続けて来たeventでも同じものを使う。答え終えた先の日時のeventは `meta` tableにJSONで保存し、日時が先のものは答える前に保存する。schema versionは変わらない。くり返しのreminderがある人の、最後に話しかけた時刻は `UserState` に残す。cron jobは `SystemState` のreminder、くり返し、todoを、換算commandはcurrency（聞かれたときに取得し10分間使い回す）を更新する。
 
 ## Command dispatch
 

@@ -4,7 +4,7 @@ import type { Event } from 'nostr-tools/core'
 import { type Filter, matchFilters } from 'nostr-tools/filter'
 
 import { NostrRelayClient, type RelayTransport } from '@/adapters/nostr-relay.js'
-import { createDefaultSystemState } from '@/core/state.js'
+import { type BotState, createDefaultSystemState } from '@/core/state.js'
 import { ReminderDeletions } from '@/runtime/reminder-deletions.js'
 
 describe('ReminderDeletions', () => {
@@ -30,6 +30,41 @@ describe('ReminderDeletions', () => {
     // 日時が起動より前の削除があとから届いても受け取る
     await latest().send(1, deletion('author', 'b'))
     assert.deepEqual(names(), [])
+  })
+
+  it('くり返し、todo、メモも、本人の削除だけで取り除く', async () => {
+    const { connect, latest, state, saves } = harness(['a'])
+    const note = (eventId: string) => ({
+      eventId,
+      eventPubkey: 'author',
+      eventKind: 1,
+      eventTags: [],
+      content: '',
+    })
+    const entry = { number: 1, reminded: false }
+    state.system.repeats = [
+      {
+        ...note('r'),
+        rule: { weekdays: [1] },
+        hour: 8,
+        minute: 0,
+        nextAt: 0,
+      },
+    ]
+    state.system.entries = [
+      { ...note('t'), ...entry, kind: 'todo' },
+      { ...note('m'), ...entry, kind: 'memo' },
+    ]
+    const left = () =>
+      [...state.system.repeats, ...state.system.entries].map(({ eventId }) => eventId)
+    await connect()
+    await latest().finish(0)
+    assert.deepEqual(latest().filters()[1], { kinds: [5], '#e': ['a', 'r', 't', 'm'] })
+    for (const id of ['r', 't', 'm']) await latest().send(1, deletion('other', id))
+    assert.deepEqual([left(), saves()], [['r', 't', 'm'], 0])
+    await latest().send(1, deletion('author', 't'))
+    await latest().send(1, deletion('author', 'r'))
+    assert.deepEqual([left(), saves()], [['m'], 2])
   })
 
   it('つなぎ直したら、そのときの予定を60秒の制限なしに読み直す', async () => {
@@ -191,7 +226,7 @@ function harness(eventIds: readonly string[]) {
     random: () => 0,
     now: () => now * 1_000,
   })
-  const state = { system: createDefaultSystemState(), users: new Map() }
+  const state: BotState = { system: createDefaultSystemState(), users: new Map() }
   const add = (eventId: string) => {
     state.system.reminderList = [
       ...state.system.reminderList,
@@ -215,6 +250,7 @@ function harness(eventIds: readonly string[]) {
     deletions,
     latest,
     logs,
+    state,
     subscription,
     names: () => state.system.reminderList.map(({ eventId }) => eventId),
     saves: () => saves,

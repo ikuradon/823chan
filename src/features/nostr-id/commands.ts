@@ -1,7 +1,12 @@
 import * as nip19 from 'nostr-tools/nip19'
 
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
-import { containsSecretKey, SECRET_KEY_WARNING, toHalfWidth } from '@/core/note-text.js'
+import {
+  containsSecretKey,
+  SECRET_KEY_WARNING,
+  toHalfWidth,
+  withoutInvisible,
+} from '@/core/note-text.js'
 import { toPlainText } from '@/core/plain-text.js'
 
 const QUESTION =
@@ -17,7 +22,7 @@ export function createNostrIdCommands(): CommandDefinition[] {
         description: 'IDの中身を読みます！ 例: これなに nostr:nevent1…',
       },
       match: (content) => {
-        const id = QUESTION.exec(toHalfWidth(content))?.[1]
+        const id = QUESTION.exec(toHalfWidth(withoutInvisible(content)))?.[1]
         if (id === undefined) return null
         return containsSecretKey(content) ? { secret: true as const } : { secret: false, id }
       },

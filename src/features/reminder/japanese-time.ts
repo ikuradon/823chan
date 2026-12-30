@@ -16,15 +16,17 @@ import { toHalfWidth } from '@/core/note-text.js'
 /** 日時を読む範囲の文字数。 */
 const MAX_LENGTH = 500
 /** 時刻のない日付（「1月10日」など）に使う時刻。 */
-const DEFAULT_HOUR = 9
+export const DEFAULT_HOUR = 9
 /** 年のない日付がこれより前に過ぎていたら、来年のこととして読む。 */
 const PASSED_DAYS_FOR_NEXT_YEAR = 90
-const WEEKDAYS = '日月火水木金土'
+export const WEEKDAYS = '日月火水木金土'
 
-export type TimeReading =
-  | { status: 'ok'; at: Date }
-  | { status: 'past'; at: Date }
-  | { status: 'unclear'; hint: string }
+export type TimeReading = { status: 'ok'; at: Date } | { status: 'past'; at: Date } | UnclearReading
+
+export interface UnclearReading {
+  status: 'unclear'
+  hint: string
+}
 
 type Unit = 'year' | 'month' | 'day' | 'minute' | 'second'
 
@@ -35,7 +37,7 @@ type DayPhrase =
   | { type: 'day-of-month'; day: number; monthsLater?: number; name?: number }
   | { type: 'end-of-month'; monthsLater: number }
 
-interface ClockPhrase {
+export interface ClockPhrase {
   period?: string
   /** 「朝」のように時刻のないものはundefined。 */
   hour?: number
@@ -53,15 +55,19 @@ export interface TimePhrase {
   text: string
   /** 日時のすぐあとに「に教えて」のように書いてある。 */
   asked: boolean
+  /** 日時のすぐあとに「まで」と書いてある。 */
+  deadline: boolean
 }
 
-const NUMBER = '(?:\\d{1,5}|[〇零一二三四五六七八九十百]{1,5})'
+type Tail = Pick<TimePhrase, 'text' | 'asked' | 'deadline'>
+
+export const NUMBER = '(?:\\d{1,5}|[〇零一二三四五六七八九十百]{1,5})'
 const AMOUNT = new RegExp(
   `^と?\\s?(${NUMBER})\\s?(年|[かヶケカヵ個箇]月|週間|日|時間|分間?|秒間?)(半)?`
 )
 const HALF_AMOUNT = /^半(年|日)/
 const AFTER = /^(?:後|ご(?![とろ])|したら|し?たったら|経ったら)/
-const PERIODS = '午前|午後|早朝|明け方|朝|お?昼|夕方|夜中|真夜中|深夜|未明|夜|晩'
+export const PERIODS = '午前|午後|早朝|明け方|朝|お?昼|夕方|夜中|真夜中|深夜|未明|夜|晩'
 const DAY_WORDS: Readonly<Record<string, { days: number; period?: string }>> = {
   今日: { days: 0 },
   きょう: { days: 0 },
@@ -125,6 +131,14 @@ const ASKED = new RegExp(
   `^(?:に|になったら)?[\\s、,]{0,3}${VERB}(?=$|[\\s、。,.!?])(?![\\s、,]*(?:もら(?:っ|え|いま)|くれた|と(?:言|いわ|いっ|いう)))`
 )
 const ASKED_AT_END = new RegExp(`(?:を|って|と|のこと)?${VERB}[。!?\\s]*$`)
+
+/** 「明日18時まで仕事を終える」。時刻があれば、どんな言葉が続いても期限とみなす。 */
+const DEADLINE =
+  /^まで(?:に?(?:です|ね|よ)?(?=[\s。.!?]*$)|(?:に?[のはも](?=[\p{sc=Han}\p{sc=Katakana}「\s、])|に(?![もん]))?)[\s、。,.:!?~〜…ー→]*/u
+
+/** 「金曜までに提出」。日だけのときの「明日まで有効の券」「明日までの宿題」は、文の一部とみなす。 */
+const DAY_DEADLINE =
+  /^まで(?:に?(?:です|ね|よ)?(?=[\s。.!?]*$)|に(?![はも])|(?!に|[のはもがでだし]|有効|限定|営業|開|空い|あい|続|ずっと|待|受付|休|勤務|通行|公開|仕事|工事|停|放送|配信|展示|セール|無料|残))[\s、。,.:!?~〜…ー→]*/
 
 const ABOUT = 'ごろ|ころ|頃|くらい|ぐらい|ちょうど|ぴったり|きっかり'
 const STARTS_ABOUT = new RegExp(`^(?:${ABOUT})`)
@@ -208,7 +222,7 @@ function readAmounts(source: string, text: string, start: number): TimePhrase | 
   const after = AFTER.exec(text.slice(position, position + 10))?.[0].length ?? 0
   // 「45分に」は、45分後ではなく何時かの45分のこと
   const next = text.slice(position, position + 5)
-  if (after === 0 && (needsAfter || next.startsWith('に') || STARTS_ABOUT.test(next))) {
+  if (after === 0 && (needsAfter || /^(?:に|まで)/.test(next) || STARTS_ABOUT.test(next))) {
     return undefined
   }
   position += after
@@ -288,11 +302,11 @@ function readDay(text: string): { phrase: DayPhrase; length: number } | undefine
 }
 
 /** 長く読めるものから順に試し、そのあとの文まで読めたものを使う。 */
-function readClock(
+export function readClock(
   source: string,
   text: string,
   position: number
-): { clock: ClockPhrase; text: string; asked: boolean } | undefined {
+): ({ clock: ClockPhrase } & Tail) | undefined {
   const start =
     position + (/^[の、,\s]{0,3}/.exec(text.slice(position, position + 3))?.[0] ?? '').length
   for (const pattern of CLOCKS) {
@@ -315,17 +329,24 @@ function readClock(
 }
 
 /** 日時のあと。`found` は、ここまでに読めたもの。空か、「に教えて」か、空白や「に」で区切られた文だけを受け付ける。 */
-function readTail(
+export function readTail(
   source: string,
   text: string,
   position: number,
   found: 'length' | 'day' | 'clock'
-): { text: string; asked: boolean } | undefined {
+): Tail | undefined {
   const about = STARTS_ABOUT.exec(text.slice(position, position + 5))
   const start = position + (about?.[0].length ?? 0)
   const rest = text.slice(start)
-  if (/^[\s。!?]*$/.test(rest)) return { text: '', asked: false }
+  if (/^[\s。!?]*$/.test(rest)) return { text: '', asked: false, deadline: false }
 
+  const deadline = (found === 'day' ? DAY_DEADLINE : DEADLINE).exec(rest)
+  if (deadline !== null) {
+    const body = source.slice(start + deadline[0].length).trim()
+    // 「明日まで 18時に牛乳」は、時刻を読み落としている
+    if (found !== 'clock' && CONTINUES.start.test(toHalfWidth(body.slice(0, 30)))) return undefined
+    return { text: body, asked: false, deadline: true }
+  }
   const asked = ASKED.exec(rest.slice(0, 60))
   const separated = /^(?:(?:になったら|に(?![はも]|な[るれ]))[\s、,]*|[\s、。,]+)/.exec(rest)
   if (asked === null && separated === null) return undefined
@@ -344,7 +365,7 @@ function readTail(
     return undefined
   }
   const body = source.slice(start + skipped, source.length - end)
-  return { text: body.trim(), asked: asked !== null }
+  return { text: body.trim(), asked: asked !== null, deadline: false }
 }
 
 /** 読んだ形を、今の時刻から日時にする。 */
@@ -430,7 +451,7 @@ function resolveClockOnly(clock: ClockPhrase, now: Date): TimeReading {
 }
 
 /** 0〜29時にする。24以上は、日付が変わったあとの時刻。 */
-function resolveHour({
+export function resolveHour({
   period,
   hour: written,
   minute,
@@ -538,7 +559,7 @@ function checked(date: Date | undefined, weekday: number | undefined): ResolvedD
   return { date }
 }
 
-function noSuchDate(): { hint: string } {
+export function noSuchDate(): { hint: string } {
   return { hint: 'その日付はカレンダーにありません…\n日付を確かめてください！' }
 }
 
@@ -581,15 +602,15 @@ function noSuch(): TimeReading {
   return { status: 'unclear', ...noSuchDate() }
 }
 
-function unclear(hint: string): TimeReading {
+function unclear(hint: string): UnclearReading {
   return { status: 'unclear', hint }
 }
 
-function unclearTime(): TimeReading {
+export function unclearTime(): UnclearReading {
   return unclear('時刻が分かりませんでした…\n「7時」や「19:30」のように書いてください！')
 }
 
-function askHalf(hour: number): TimeReading {
+export function askHalf(hour: number): UnclearReading {
   return unclear(
     `${hour}時が午前か午後か分かりませんでした…\n「午前${hour}時」や「${hour + 12}時」のように書いてください！`
   )
@@ -604,7 +625,7 @@ function askMidnight(evening: Date, hour: number): TimeReading {
 }
 
 /** 「二十三」や「10」を数にする。読めなければNaN。 */
-function toNumber(text: string): number {
+export function toNumber(text: string): number {
   if (/^\d+$/.test(text)) return Number(text)
   const digits = '〇一二三四五六七八九'
   const normalized = text.replaceAll('零', '〇')
