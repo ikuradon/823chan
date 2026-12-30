@@ -127,18 +127,24 @@ describe('todoとくり返しのお知らせ', () => {
     assert.equal(state.system.repeats.length, 1)
   })
 
-  it('次の日時の直前につなぎ直していたら、終えずにもう一度伝える', async () => {
+  it('最後と伝えてから次の日時までに1度でも切れていたら、終えずにもう一度伝える', async () => {
     const { run, sent, set, control } = almostSilent()
     set('2027-04-05T08:00:10')
     await run()
-    control.connectedAt = at('2027-04-12T07:58:00')
+    // 伝えたすぐあとに切れて、つなぎ直した
+    control.connectedAt = at('2027-04-05T08:00:11')
     set('2027-04-12T08:00:10')
     await run()
     assert.match(sent[1] ?? '', /次の 2027-04-19\(月\) 08:00 までに/)
-    control.connectedAt = at('2027-04-19T07:30:00')
+    // 切れたまま、次の日時になった
+    control.state = 'backoff'
     set('2027-04-19T08:00:10')
     await run()
-    assert.equal(sent.length, 2)
+    assert.match(sent[2] ?? '', /次の 2027-04-26\(月\) 08:00 までに/)
+    control.state = 'connected'
+    set('2027-04-26T08:00:10')
+    await run()
+    assert.equal(sent.length, 3)
   })
 
   it('最後のお知らせが届かなければ、終えずに次の日時にもう一度伝える', async () => {
@@ -172,7 +178,6 @@ function addRepeat(state: BotState): void {
       minute: 0,
       nextAt: at('2027-01-04T08:00:00'),
       content: 'ゴミ出し',
-      endingNotified: false,
     },
   ]
   state.users.set('author', {
@@ -191,7 +196,12 @@ function harness(start: string) {
   const state: BotState = { system: createDefaultSystemState(), users: new Map() }
   const sent: string[] = []
   let saves = 0
-  const control: { connectedAt?: number; error?: Error | undefined; whileSending?: () => void } = {}
+  const control: {
+    connectedAt?: number
+    state?: 'connected' | 'backoff'
+    error?: Error | undefined
+    whileSending?: () => void
+  } = {}
   return {
     state,
     sent,
@@ -210,7 +220,7 @@ function harness(start: string) {
         reminderDeletions: { isReady: () => true },
         relay: {
           getStatus: () => ({
-            state: 'connected',
+            state: control.state ?? 'connected',
             reconnectAttempts: 0,
             connectedAt: control.connectedAt ?? 0,
             disconnectedAt: null,

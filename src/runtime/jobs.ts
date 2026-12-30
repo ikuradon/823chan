@@ -176,8 +176,8 @@ export async function runReminderDelivery(
 ): Promise<void> {
   const { state } = dependencies
   const current = dependencies.clock.now().getTime()
-  const { connectedAt } = dependencies.relay.getStatus()
-  if (dependencies.reminderDeletions.isReady() && endSilentRepeats(state, current, connectedAt)) {
+  const status = dependencies.relay.getStatus()
+  if (dependencies.reminderDeletions.isReady() && endSilentRepeats(state, current, status)) {
     dependencies.memoryStore.save(state)
   }
   const lastAttempt = ({ source }: Delivery) => deliveryAttempts.get(source)?.lastAt ?? 0

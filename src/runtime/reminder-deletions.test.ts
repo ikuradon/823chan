@@ -49,7 +49,6 @@ describe('ReminderDeletions', () => {
         hour: 8,
         minute: 0,
         nextAt: 0,
-        endingNotified: false,
       },
     ]
     state.system.entries = [

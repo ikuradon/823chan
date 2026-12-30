@@ -429,7 +429,6 @@ describe('わたしのデータ', () => {
       hour: 8,
       minute: 0,
       nextAt: 0,
-      endingNotified: false,
     }
     const others = { eventPubkey: '03'.repeat(32) }
     system.repeats = [repeat, { ...repeat, ...others }]

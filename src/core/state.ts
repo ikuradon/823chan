@@ -23,8 +23,8 @@ export interface RepeatingReminder extends NoteReference {
   minute: number
   nextAt: number
   content: string
-  /** お話がないので次は送らないと、もう伝えたか。 */
-  endingNotified: boolean
+  /** お話がないので次は送らないと伝えた時刻。止まると伝え直すので、保存しない。 */
+  endingNotifiedAt?: number
 }
 
 export type EntryKind = 'todo' | 'memo'

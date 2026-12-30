@@ -199,7 +199,6 @@ describe('eventの受付', () => {
       minute: 0,
       nextAt: 0,
       content: '',
-      endingNotified: false,
     }
     state.system.repeats = [repeat]
     for (const pubkey of ['a', 'b']) {

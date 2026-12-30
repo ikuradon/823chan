@@ -207,7 +207,6 @@ export function executeReminderCommand(
             minute,
             nextAt: next.getTime(),
             content: toStoredText(content),
-            endingNotified: false,
           },
         ],
       }

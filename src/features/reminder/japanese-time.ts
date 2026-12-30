@@ -132,8 +132,12 @@ const ASKED = new RegExp(
 )
 const ASKED_AT_END = new RegExp(`(?:を|って|と|のこと)?${VERB}[。!?\\s]*$`)
 
-/** 「明日18時まで 牛乳を買う」「金曜までに提出」。「明日まで有効の券」「明日までの宿題」は、文の一部とみなす。 */
+/** 「明日18時まで仕事を終える」。時刻があれば、どんな言葉が続いても期限とみなす。 */
 const DEADLINE =
+  /^まで(?:に?(?:です|ね|よ)?(?=[\s。.!?]*$)|(?:に?[のはも](?=[\p{sc=Han}\p{sc=Katakana}「\s、])|に(?![もん]))?)[\s、。,.:!?~〜…ー→]*/u
+
+/** 「金曜までに提出」。日だけのときの「明日まで有効の券」「明日までの宿題」は、文の一部とみなす。 */
+const DAY_DEADLINE =
   /^まで(?:に?(?:です|ね|よ)?(?=[\s。.!?]*$)|に(?![はも])|(?!に|[のはもがでだし]|有効|限定|営業|開|空い|あい|続|ずっと|待|受付|休|勤務|通行|公開|仕事|工事|停|放送|配信|展示|セール|無料|残))[\s、。,.:!?~〜…ー→]*/
 
 const ABOUT = 'ごろ|ころ|頃|くらい|ぐらい|ちょうど|ぴったり|きっかり'
@@ -336,7 +340,7 @@ export function readTail(
   const rest = text.slice(start)
   if (/^[\s。!?]*$/.test(rest)) return { text: '', asked: false, deadline: false }
 
-  const deadline = DEADLINE.exec(rest)
+  const deadline = (found === 'day' ? DAY_DEADLINE : DEADLINE).exec(rest)
   if (deadline !== null) {
     const body = source.slice(start + deadline[0].length).trim()
     // 「明日まで 18時に牛乳」は、時刻を読み落としている

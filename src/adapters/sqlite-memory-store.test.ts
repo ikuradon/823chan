@@ -74,7 +74,6 @@ describe('SqliteMemoryStore', () => {
             hour: 8,
             minute: 30,
             nextAt: 11,
-            endingNotified: true,
             content: 'r',
           },
           {
@@ -83,7 +82,6 @@ describe('SqliteMemoryStore', () => {
             hour: 0,
             minute: 0,
             nextAt: 12,
-            endingNotified: false,
             content: '',
           },
         ],
