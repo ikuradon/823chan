@@ -5,6 +5,7 @@ import type { AxiosInstance } from 'axios'
 import sharp from 'sharp'
 
 import type { ImageHost } from '@/adapters/http/image-host.js'
+import { ServiceBusyError } from '@/ports/external-services.js'
 import { JmaWeatherProvider } from '@/adapters/http/jma-weather.js'
 import { formatForecast } from '@/features/weather/commands.js'
 import type { LocationResult } from '@/ports/external-services.js'
@@ -676,5 +677,42 @@ describe('JmaWeatherProvider images', () => {
     const light = (x: number, y: number) => data[(y * info.width + x) * info.channels] ?? -1
     assert.ok(light(1020, 1020) > 180)
     assert.ok(light(1020, 975) < 40)
+  })
+
+  it('地図画像は1分に10枚まで、同時に2枚まで作る。作ってある画像はいつでも返す', async () => {
+    const image = await solid(9, 9, 9, 1)
+    const making = new Map<string, number>()
+    let peak = 0
+    const { weather, state, uploads } = setup({
+      documents,
+      tile: async (url) => {
+        const time = /fd\/(\d+)\//.exec(url)?.[1]
+        if (time === undefined) return image
+        making.set(time, (making.get(time) ?? 0) + 1)
+        peak = Math.max(peak, making.size)
+        await new Promise((resolve) => setImmediate(resolve))
+        const rest = (making.get(time) ?? 0) - 1
+        if (rest === 0) making.delete(time)
+        else making.set(time, rest)
+        return image
+      },
+    })
+    const render = (time: number) =>
+      weather.renderHimawari({
+        baseTime: String(time),
+        validTime: String(time),
+        observedAt: new Date(0),
+      })
+    const results = await Promise.allSettled(Array.from({ length: 12 }, (_, time) => render(time)))
+    assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 10)
+    assert.equal(uploads.length, 10)
+    assert.ok(peak <= 2, `${peak}`)
+
+    await assert.rejects(render(20), ServiceBusyError)
+    await render(0)
+    assert.equal(uploads.length, 10)
+    state.now += 60_000
+    await render(20)
+    assert.equal(uploads.length, 11)
   })
 })

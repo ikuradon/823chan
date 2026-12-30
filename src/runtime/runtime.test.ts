@@ -4,13 +4,14 @@ import { describe, it } from 'node:test'
 import type { ScheduledTask, TaskContext, TaskFn, TaskOptions } from 'node-cron'
 import type { Event } from 'nostr-tools/core'
 import type { Filter } from 'nostr-tools/filter'
+import { npubEncode } from 'nostr-tools/nip19'
+import { finalizeEvent } from 'nostr-tools/pure'
 
 import { defineCommand } from '@/core/command.js'
-import { createDefaultSystemState } from '@/core/state.js'
+import { type BotState, createDefaultSystemState, normalizeSystemState } from '@/core/state.js'
 import {
   JOB_SCHEDULES,
   registerJobs,
-  runCurrencyUpdate,
   runDailyRanking,
   runHealthcheck,
   runReminderDelivery,
@@ -18,7 +19,9 @@ import {
 } from '@/runtime/jobs.js'
 import { startBot, type ProcessController } from '@/runtime/bot.js'
 import { createShutdownController, SHUTDOWN_DRAIN_TIMEOUT_MS } from '@/runtime/shutdown.js'
+import { claimEvent } from '@/runtime/handled-events.js'
 import { registerSubscriptions } from '@/runtime/subscriptions.js'
+import { RelayPublishError } from '@/ports/relay-client.js'
 import type {
   RelayClient,
   RelayConnectionState,
@@ -66,6 +69,7 @@ describe('runtime subscriptions', () => {
       botPublicKey: 'bot',
       startedAtUnixTime: 990,
       requestShutdown: () => undefined,
+      saveState: () => undefined,
     })
 
     assert.deepEqual(relay.subscriptions[0]?.filters, [{ kinds: [1, 42], since: 1_000 }])
@@ -120,11 +124,12 @@ describe('runtime subscriptions', () => {
       botPublicKey: 'bot',
       startedAtUnixTime: 990,
       requestShutdown: () => undefined,
+      saveState: () => undefined,
     })
 
     const running = relay.subscriptions[1]?.handlers.onEvent(event({ content: 'slow' }))
     assert.deepEqual(await subscriptions.stop(10), { timedOutHandlers: 1 })
-    assert.equal(relay.closedSubscriptions, 2)
+    assert.equal(relay.closedSubscriptions, 3)
 
     await relay.subscriptions[1]?.handlers.onEvent(event({ id: 'late', content: 'slow' }))
     releaseHandler()
@@ -133,12 +138,98 @@ describe('runtime subscriptions', () => {
   })
 })
 
+describe('eventの受付', () => {
+  it('先の日時のeventには、再接続や再起動をまたいでも1度だけ答える', async () => {
+    const { state, start } = subscriptionHarness()
+    const first = start()
+    await first.command({ id: 'ahead', content: 'ping', created_at: 1_600 })
+    await first.name({ id: 'ahead', content: '823', created_at: 1_600 })
+    assert.deepEqual([first.replies, first.posts], [['pong!'], ['👋']])
+
+    state.system = normalizeSystemState(structuredClone(state.system))
+    state.system.responseTimer = 0
+    const second = start()
+    await second.command({ id: 'ahead', content: 'ping', created_at: 1_600 })
+    await second.name({ id: 'ahead', content: '823', created_at: 1_600 })
+    // 記録したeventが届き直しても、同じ人の新しい投稿には答える
+    await second.command({ id: 'new', content: 'ping', created_at: 1_000 })
+    assert.deepEqual([second.replies, second.posts], [['pong!'], []])
+  })
+
+  it('15分より先と1分より前の日時のeventには答えない', async () => {
+    const { start } = subscriptionHarness()
+    const { command, name, replies, posts } = start()
+    for (const [index, created_at] of [1_901, 939, 1_900].entries()) {
+      await command({ id: `${index}`, pubkey: `${index}`, content: 'ping', created_at })
+      await name({ id: `${index}`, content: '823', created_at })
+    }
+    assert.equal(replies.length, 1)
+    assert.equal(posts.length, 1)
+  })
+
+  it('記録は期限を過ぎたら消し、1000件までにする', () => {
+    const system = createDefaultSystemState()
+    for (let index = 0; index < 1_005; index += 1) {
+      assert.ok(claimEvent(system, `${index}`, { created_at: 1_000 + index }, 1_000))
+    }
+    assert.equal(system.handledEvents.length, 1_000)
+    assert.ok(claimEvent(system, 'later', { created_at: 5_000 }, 4_999))
+    assert.deepEqual(system.handledEvents, [{ key: 'later', createdAt: 5_000 }])
+    assert.ok(claimEvent(system, 'past', { created_at: 4_998 }, 4_999))
+    assert.equal(system.handledEvents.length, 1)
+  })
+
+  it('自分の投稿のcommandには答えない', async () => {
+    const { command, replies } = subscriptionHarness().start()
+    await command({ pubkey: 'bot', content: 'ping' })
+    assert.deepEqual(replies, [])
+  })
+
+  it('名前への応答を投稿している間は、次の呼びかけに答えない。失敗したら答える', async () => {
+    const { start } = subscriptionHarness()
+    const bot = start()
+    await Promise.all(['a', 'b', 'c'].map((id) => bot.name({ id, content: '823' })))
+    assert.deepEqual(bot.posts, ['👋'])
+
+    const failing = subscriptionHarness()
+    const other = failing.start()
+    failing.failPosting(true)
+    await other.name({ id: 'a', content: '823' })
+    failing.failPosting(false)
+    await other.name({ id: 'b', content: '823' })
+    assert.deepEqual(other.posts, ['👋'])
+  })
+
+  it('本人が元のnoteを削除したら、リマインダも取り除いて保存する', async () => {
+    const { state, saves, start } = subscriptionHarness()
+    state.system.reminderList = ['a', 'b'].map((eventId) => ({
+      remindAt: 1,
+      eventId,
+      eventPubkey: 'author',
+      eventKind: 1,
+      eventTags: [],
+      content: '',
+    }))
+    const { relay } = start()
+    assert.deepEqual(
+      relay.subscriptions.slice(2).map(({ filters }) => filters),
+      [[{ kinds: [5], since: 1_000 }], [{ kinds: [5], '#e': ['a', 'b'] }]]
+    )
+    const remove = (pubkey: string, id: string) =>
+      relay.subscriptions[2]?.handlers.onEvent(event({ kind: 5, pubkey, tags: [['e', id]] }))
+    await remove('other', 'a')
+    await remove('author', 'unknown')
+    assert.deepEqual([names(state), saves()], [['a', 'b'], 0])
+    await remove('author', 'a')
+    assert.deepEqual([names(state), saves()], [['b'], 1])
+  })
+})
+
 describe('runtime jobs', () => {
   it('scheduleを固定する', () => {
     assert.deepEqual(JOB_SCHEDULES, {
       dailyRanking: '0 0 * * *',
       saveMemory: '*/5 * * * *',
-      updateCurrency: '*/5 * * * *',
       deliverReminders: '*/30 * * * * *',
       healthcheck: '* * * * *',
     })
@@ -154,16 +245,12 @@ describe('runtime jobs', () => {
     const stoppedJobs: string[] = []
     const destroyedJobs: string[] = []
     const errors: Array<{ message: string; details?: unknown }> = []
-    let resolveRates: (rates: { btc2usd: number; btc2jpy: number; usd2jpy: number }) => void = () =>
-      undefined
-    const pendingRates = new Promise<{
-      btc2usd: number
-      btc2jpy: number
-      usd2jpy: number
-    }>((resolve) => {
-      resolveRates = resolve
-    })
-    let getRates = () => pendingRates
+    let finishPing: () => void = () => undefined
+    const startPing = () =>
+      new Promise<{ ok: boolean }>((resolve) => {
+        finishPing = () => resolve({ ok: true })
+      })
+    let ping = startPing
 
     const dependencies = {
       state,
@@ -181,11 +268,8 @@ describe('runtime jobs', () => {
         count: async () => 0,
         metadata: async () => null,
       },
-      currencyRates: {
-        getRates: () => getRates(),
-      },
       healthcheck: {
-        ping: async () => ({ ok: true }),
+        ping: () => ping(),
       },
       relay: {
         getStatus: () => relayStatus(),
@@ -229,14 +313,6 @@ describe('runtime jobs', () => {
           },
         },
         {
-          expression: '*/5 * * * *',
-          options: {
-            timezone: 'Asia/Tokyo',
-            name: 'updateCurrency',
-            noOverlap: true,
-          },
-        },
-        {
           expression: '*/30 * * * * *',
           options: {
             timezone: 'Asia/Tokyo',
@@ -255,51 +331,37 @@ describe('runtime jobs', () => {
       ]
     )
 
-    const currencyJob = registrations.find(({ options }) => options?.name === 'updateCurrency')
-    assert.ok(currencyJob)
+    const healthcheckJob = registrations.find(({ options }) => options?.name === 'healthcheck')
+    assert.ok(healthcheckJob)
     let completed = false
-    const execution = Promise.resolve(currencyJob.task(taskContext())).then(() => {
+    const execution = Promise.resolve(healthcheckJob.task(taskContext())).then(() => {
       completed = true
     })
     await Promise.resolve()
 
     assert.equal(completed, false)
 
-    resolveRates({ btc2usd: 1, btc2jpy: 2, usd2jpy: 3 })
+    finishPing()
     await execution
 
     assert.equal(completed, true)
-    assert.deepEqual(state.system.currencyData, {
-      updateAt: 2,
-      btc2usd: 1,
-      btc2jpy: 2,
-      usd2jpy: 3,
-    })
 
-    const jobError = new Error('currency failed')
-    getRates = () => Promise.reject(jobError)
-    await currencyJob.task(taskContext())
+    const jobError = new Error('healthcheck failed')
+    ping = () => Promise.reject(jobError)
+    await healthcheckJob.task(taskContext())
 
     assert.deepEqual(errors, [
       {
-        message: 'cron job (updateCurrency) に失敗しました',
+        message: 'cron job (healthcheck) に失敗しました',
         details: {
-          expression: '*/5 * * * *',
+          expression: '* * * * *',
           error: jobError,
         },
       },
     ])
 
-    let resolveDrainingRates: typeof resolveRates = () => undefined
-    const drainingRates = new Promise<{
-      btc2usd: number
-      btc2jpy: number
-      usd2jpy: number
-    }>((resolve) => {
-      resolveDrainingRates = resolve
-    })
-    getRates = () => drainingRates
-    const runningJob = Promise.resolve(currencyJob.task(taskContext()))
+    ping = startPing
+    const runningJob = Promise.resolve(healthcheckJob.task(taskContext()))
     let stopCompleted = false
     const stopping = jobs.stop(1_000).then((result) => {
       stopCompleted = true
@@ -307,17 +369,11 @@ describe('runtime jobs', () => {
     })
     await Promise.resolve()
 
-    assert.deepEqual(stoppedJobs, [
-      'dailyRanking',
-      'saveMemory',
-      'updateCurrency',
-      'deliverReminders',
-      'healthcheck',
-    ])
+    assert.deepEqual(stoppedJobs, ['dailyRanking', 'saveMemory', 'deliverReminders', 'healthcheck'])
     assert.equal(stopCompleted, false)
     assert.deepEqual(destroyedJobs, [])
 
-    resolveDrainingRates({ btc2usd: 4, btc2jpy: 5, usd2jpy: 6 })
+    finishPing()
     await runningJob
     assert.deepEqual(await stopping, { timedOutJobNames: [] })
     assert.deepEqual(destroyedJobs, stoppedJobs)
@@ -329,44 +385,16 @@ describe('runtime jobs', () => {
         return scheduledTask(options?.name ?? expression, [], [])
       },
     })
-    let resolveTimedOutRates: typeof resolveRates = () => undefined
-    const timedOutRates = new Promise<{
-      btc2usd: number
-      btc2jpy: number
-      usd2jpy: number
-    }>((resolve) => {
-      resolveTimedOutRates = resolve
-    })
-    getRates = () => timedOutRates
-    const timedOutCurrencyJob = timeoutRegistrations.find(
-      ({ options }) => options?.name === 'updateCurrency'
-    )
-    assert.ok(timedOutCurrencyJob)
-    const timedOutExecution = Promise.resolve(timedOutCurrencyJob.task(taskContext()))
+    const timedOutJob = timeoutRegistrations.find(({ options }) => options?.name === 'healthcheck')
+    assert.ok(timedOutJob)
+    const timedOutExecution = Promise.resolve(timedOutJob.task(taskContext()))
 
     assert.deepEqual(await timeoutJobs.stop(0), {
-      timedOutJobNames: ['updateCurrency'],
+      timedOutJobNames: ['healthcheck'],
     })
 
-    resolveTimedOutRates({ btc2usd: 7, btc2jpy: 8, usd2jpy: 9 })
+    finishPing()
     await timedOutExecution
-  })
-
-  it('currency rateを同一時刻で更新する', async () => {
-    const state = { system: createDefaultSystemState(), users: new Map() }
-    await runCurrencyUpdate({
-      state,
-      clock: { now: () => new Date(2_000_000), unixTime: () => 2_000 },
-      currencyRates: {
-        getRates: async () => ({ btc2usd: 1, btc2jpy: 2, usd2jpy: 3 }),
-      },
-    })
-    assert.deepEqual(state.system.currencyData, {
-      updateAt: 2_000,
-      btc2usd: 1,
-      btc2jpy: 2,
-      usd2jpy: 3,
-    })
   })
 
   it('relay未接続中はhealthcheckを送信しない', async () => {
@@ -581,6 +609,54 @@ describe('runtime jobs', () => {
     assert.equal(errors.length, 1)
   })
 
+  it('リレーが断ったreminderは取り除き、一時的な失敗は1日まで送り直す', async () => {
+    const { state, run, replies, wait, fail } = reminderHarness(['blocked', 'busy', 'silent'])
+    fail('blocked', new RelayPublishError('relay-rejected', 'blocked: not allowed'))
+    fail('busy', new RelayPublishError('relay-rejected', 'rate-limited: slow down'))
+    fail('silent', new RelayPublishError('queue-expired', 'timeout'))
+    await run()
+    assert.deepEqual(names(state), ['busy', 'silent'])
+
+    wait(24 * 60 * 60 - 1)
+    await run()
+    assert.deepEqual(names(state), ['busy', 'silent'])
+    wait(1)
+    await run()
+    assert.deepEqual(names(state), [])
+    assert.equal(replies.length, 3 + 2 + 2)
+  })
+
+  it('reminderの送り直しは、10分の間は同じ時刻のeventにする', async () => {
+    const { run, replies, wait, fail } = reminderHarness(['silent'])
+    fail('silent', new RelayPublishError('queue-expired', 'timeout'))
+    await run()
+    wait(599)
+    await run()
+    wait(1)
+    await run()
+    assert.deepEqual(
+      replies.map(({ created_at }) => created_at - (replies[0]?.created_at ?? 0)),
+      [0, 0, 600]
+    )
+  })
+
+  it('多くのreminderは50件ずつ送り、送れない状態なら次の回に、まだ試していないものから送る', async () => {
+    const ids = Array.from({ length: 120 }, (_, index) => `${index}`)
+    const all = reminderHarness(ids)
+    await all.run()
+    assert.equal(all.peak(), 50)
+    assert.deepEqual(names(all.state), [])
+
+    const offline = reminderHarness(ids)
+    for (const id of ids) offline.fail(id, new RelayPublishError('queue-expired', 'timeout'))
+    await offline.run()
+    assert.equal(offline.replies.length, 50)
+    offline.wait(30)
+    await offline.run()
+    assert.equal(offline.replies[50]?.id, '50')
+    assert.equal(names(offline.state).length, 120)
+  })
+
   it('3種類の日次rankingをpublishする', async () => {
     const posts: string[] = []
     const filters: Filter[] = []
@@ -620,6 +696,48 @@ describe('runtime jobs', () => {
     assert.equal(posts.length, 3)
     assert.match(posts[0] ?? '', /ノート\(kind: 1\)ランキング/)
     assert.match(posts[2] ?? '', /リアクション\(kind: 7\)ランキング/)
+  })
+})
+
+describe('日次ranking', () => {
+  it('名前を安全な形にし、1つの投稿に失敗しても残りを投稿する', async () => {
+    const secretKey = new Uint8Array(32).fill(7)
+    const metadata = finalizeEvent(
+      {
+        kind: 0,
+        content: JSON.stringify({
+          display_name: `太郎\n#tag https://example.com ${'あ'.repeat(65_000)}`,
+        }),
+        tags: [],
+        created_at: 1,
+      },
+      secretKey
+    )
+    const posts: string[] = []
+    await assert.rejects(
+      runDailyRanking({
+        clock: { now: () => new Date(2026, 6, 25, 12), unixTime: () => 0 },
+        relayQuery: {
+          scan: async () => [1, 6, 7].map((kind) => event({ kind, pubkey: metadata.pubkey })),
+          count: async () => 0,
+          metadata: async () => metadata,
+        },
+        publisher: {
+          reply: async () => undefined,
+          post: async (content) => {
+            if (content.includes('kind: 1)')) throw new Error('rejected')
+            posts.push(content)
+          },
+          reaction: async () => undefined,
+        },
+      }),
+      /ノートランキングを投稿できませんでした/
+    )
+    assert.equal(posts.length, 2)
+    const row = posts[0]?.split('\n').slice(3)
+    assert.deepEqual(row, [
+      `🥇 1 太郎 tag ${'あ'.repeat(22)}… (nostr:${npubEncode(metadata.pubkey)})`,
+    ])
   })
 })
 
@@ -666,6 +784,7 @@ describe('shutdown', () => {
         },
       },
       keyValueStore: {
+        get: async () => null,
         set: async () => undefined,
         close: async () => {
           calls.push('store.close')
@@ -783,6 +902,7 @@ describe('shutdown', () => {
         },
       },
       keyValueStore: {
+        get: async () => null,
         set: async () => undefined,
         close: async () => {
           calls.push('store.close')
@@ -886,10 +1006,8 @@ describe('shutdown', () => {
           count: async () => 0,
           metadata: async () => null,
         },
-        currencyRates: {
-          getRates: async () => ({ btc2usd: 0, btc2jpy: 0, usd2jpy: 0 }),
-        },
         keyValueStore: {
+          get: async () => null,
           set: async () => undefined,
           close: async () => {
             calls.push('store.close')
@@ -959,9 +1077,6 @@ describe('shutdown', () => {
         count: async () => 0,
         metadata: async () => null,
       },
-      currencyRates: {
-        getRates: async () => ({ btc2usd: 0, btc2jpy: 0, usd2jpy: 0 }),
-      },
       clock: {
         now: () => new Date('2026-07-25T00:00:00+09:00'),
         unixTime: () => 1,
@@ -983,6 +1098,113 @@ describe('shutdown', () => {
     assert.equal(listeners.size, 0)
   })
 })
+
+function subscriptionHarness() {
+  const state: BotState = { system: createDefaultSystemState(), users: new Map() }
+  let failing = false
+  let saves = 0
+  const start = () => {
+    const relay = new FakeRelay()
+    const replies: string[] = []
+    const posts: string[] = []
+    registerSubscriptions({
+      relay,
+      publisher: {
+        reply: async (content) => {
+          replies.push(content)
+        },
+        post: async (content) => {
+          await Promise.resolve()
+          if (failing) throw new Error('publish failed')
+          posts.push(content)
+        },
+        reaction: async () => undefined,
+      },
+      commands: [
+        defineCommand({
+          name: 'ping',
+          match: (content) => content.match(/\bping\b/i),
+          handle: async (context) => {
+            await context.reply('pong!')
+            return 'handled'
+          },
+        }),
+      ],
+      state,
+      clock: { now: () => new Date(1_000_000), unixTime: () => 1_000 },
+      random: { next: () => 0.5 },
+      logger: { info: () => undefined, error: () => undefined },
+      botPublicKey: 'bot',
+      startedAtUnixTime: 990,
+      requestShutdown: () => undefined,
+      saveState: () => {
+        saves += 1
+      },
+    })
+    const send = (index: number) => async (overrides: Partial<Event>) =>
+      relay.subscriptions[index]?.handlers.onEvent(event(overrides))
+    return { relay, replies, posts, name: send(0), command: send(1) }
+  }
+  return {
+    state,
+    start,
+    saves: () => saves,
+    failPosting: (value: boolean) => {
+      failing = value
+    },
+  }
+}
+
+function reminderHarness(ids: readonly string[]) {
+  const state = { system: createDefaultSystemState(), users: new Map() }
+  let now = 1_800_000_000
+  state.system.reminderList = ids.map((eventId) => ({
+    remindAt: now * 1_000 - 1,
+    eventId,
+    eventPubkey: 'author',
+    eventKind: 1,
+    eventTags: [],
+    content: '',
+  }))
+  const failures = new Map<string, Error>()
+  const replies: Event[] = []
+  let sending = 0
+  let peak = 0
+  return {
+    state,
+    replies,
+    peak: () => peak,
+    fail: (id: string, error: Error) => failures.set(id, error),
+    wait: (seconds: number) => {
+      now += seconds
+    },
+    run: () =>
+      runReminderDelivery({
+        state,
+        clock: { now: () => new Date(now * 1_000), unixTime: () => now },
+        logger: { info: () => undefined, error: () => undefined },
+        memoryStore: { load: () => state, save: () => undefined },
+        publisher: {
+          reply: async (_content, target, options) => {
+            assert.equal(options?.priority, true)
+            replies.push(target)
+            sending += 1
+            peak = Math.max(peak, sending)
+            await Promise.resolve()
+            sending -= 1
+            const failure = failures.get(target.id)
+            if (failure !== undefined) throw failure
+          },
+          post: async () => undefined,
+          reaction: async () => undefined,
+        },
+      }),
+  }
+}
+
+function names(state: { system: { reminderList: { eventId: string }[] } }): string[] {
+  return state.system.reminderList.map(({ eventId }) => eventId)
+}
 
 class FakeRelay implements RelayClient {
   readonly subscriptions: Array<{
@@ -1127,6 +1349,7 @@ function shutdownFailureHarness(failingSteps: readonly ShutdownCleanupStep[]): {
       },
     },
     keyValueStore: {
+      get: async () => null,
       set: async () => undefined,
       close: async () => runStep('keyValueStore.close'),
     },

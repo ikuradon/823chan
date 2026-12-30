@@ -15,6 +15,8 @@ export interface CommandContext {
   reply(content: string): Promise<void>
   react(content: string): Promise<void>
   requestShutdown(): void
+  /** stateをすぐに保存する。失敗したら例外を投げる。 */
+  saveState(): void
 }
 
 export interface HelpEntry {

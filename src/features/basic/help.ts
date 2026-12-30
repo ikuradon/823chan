@@ -1,5 +1,6 @@
 import { defineCommand, type CommandContext, type CommandDefinition } from '@/core/command.js'
 import { randomItem } from '@/core/random.js'
+import { UNKNOWN_COMMAND_COOLDOWN_SECONDS } from '@/core/state.js'
 import { greetingMessage } from '@/features/basic/commands.js'
 
 export function createHelpCommand(
@@ -21,7 +22,7 @@ export function createHelpCommand(
 }
 
 export async function handleUnknownCommand(context: CommandContext): Promise<void> {
-  if (context.clock.unixTime() - context.user.failedTimer >= 5 * 60) {
+  if (context.clock.unixTime() - context.user.failedTimer >= UNKNOWN_COMMAND_COOLDOWN_SECONDS) {
     const message = `${randomItem(context.random, ['知らない', 'わからない', 'コマンド合ってる？'])}${randomItem(
       context.random,
       ['…', '！', '']

@@ -89,6 +89,7 @@ function contextFor(content: string): CommandContext {
     reply: async () => undefined,
     react: async () => undefined,
     requestShutdown: () => undefined,
+    saveState: () => undefined,
   }
 }
 

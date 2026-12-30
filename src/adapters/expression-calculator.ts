@@ -30,6 +30,8 @@ const MAX_ROUNDING_PLACES = 100
 // 例: sin(pi) は50桁で約1e-50、60桁で約1e-60になる。正確な小数や本物の小さい値は精度で変わらない。
 const DISPLAY_SNAP_TOLERANCE = new CalculationDecimal('1e-40')
 const ROUNDING_NOISE_RELATIVE_CHANGE = new CalculationDecimal('0.5')
+// tanh(100) と1の差は約3e-87で、内部の精度（60桁）では1になる
+const TANH_SATURATION = new CalculationDecimal(100)
 const TRIGONOMETRIC_SINGULARITY_TOLERANCE = new CalculationDecimal('1e-30')
 
 type CalculationValue = Decimal
@@ -93,8 +95,11 @@ function evaluateWithPrecision(tokens: readonly Token[], precision: number): Cal
 class ExpressionParser {
   private currentIndex = 0
   private nestingDepth = 0
+  private readonly tokens: readonly Token[]
 
-  constructor(private readonly tokens: readonly Token[]) {}
+  constructor(tokens: readonly Token[]) {
+    this.tokens = tokens
+  }
 
   parse(): CalculationValue {
     if (this.current().type === 'end') {
@@ -353,7 +358,11 @@ function createFunctions(): ReadonlyMap<string, FunctionDefinition> {
 
   define(['sinh'], 1, 1, ([value]) => value!.sinh())
   define(['cosh'], 1, 1, ([value]) => value!.cosh())
-  define(['tanh'], 1, 1, ([value]) => value!.tanh())
+  define(['tanh'], 1, 1, ([value]) =>
+    value!.abs().greaterThan(TANH_SATURATION)
+      ? new CalculationDecimal(value!.isNegative() ? -1 : 1)
+      : value!.tanh()
+  )
   define(['asinh'], 1, 1, ([value]) => value!.asinh())
   define(['acosh'], 1, 1, ([value]) => value!.acosh())
   define(['atanh'], 1, 1, ([value]) => value!.atanh())

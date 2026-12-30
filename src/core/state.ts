@@ -25,6 +25,12 @@ export interface LoginBonus {
   totalLoginCount: number
 }
 
+/** 答え終えたevent。keyはevent IDか、名前への応答なら `name:` をつけたもの。 */
+export interface HandledEvent {
+  key: string
+  createdAt: number
+}
+
 export interface SystemState {
   schemaVersion: number
   himawariCache: HimawariCache
@@ -32,6 +38,7 @@ export interface SystemState {
   responseTimer: number
   statusTimer: number
   reminderList: Reminder[]
+  handledEvents: HandledEvent[]
 }
 
 export interface UserState {
@@ -64,6 +71,7 @@ export function createDefaultSystemState(): SystemState {
     responseTimer: 0,
     statusTimer: 0,
     reminderList: [],
+    handledEvents: [],
   }
 }
 
@@ -73,6 +81,19 @@ export function createDefaultUserState(): UserState {
     failedTimer: 0,
     infoTimer: 0,
   }
+}
+
+export const INFO_COOLDOWN_SECONDS = 10 * 60
+export const UNKNOWN_COMMAND_COOLDOWN_SECONDS = 5 * 60
+
+/** 既定値と同じ意味しか持たないstateは、保存しなくてよい。 */
+export function hasUserRecord(user: UserState, now: number): boolean {
+  return (
+    user.counter !== 0 ||
+    user.loginBonus !== undefined ||
+    now - user.infoTimer < INFO_COOLDOWN_SECONDS ||
+    now - user.failedTimer < UNKNOWN_COMMAND_COOLDOWN_SECONDS
+  )
 }
 
 export function normalizeSystemState(value: unknown): SystemState {
@@ -94,6 +115,12 @@ export function normalizeSystemState(value: unknown): SystemState {
     reminderList: Array.isArray(record.reminderList)
       ? record.reminderList.map(normalizeReminder).filter((item): item is Reminder => item !== null)
       : defaults.reminderList,
+    handledEvents: Array.isArray(record.handledEvents)
+      ? record.handledEvents.map(asRecord).map(({ key, createdAt }) => ({
+          key: asString(key, ''),
+          createdAt: asFiniteNumber(createdAt, 0),
+        }))
+      : defaults.handledEvents,
   }
 }
 

@@ -17,22 +17,38 @@ const event: Event = {
 }
 
 describe('service adapters', () => {
-  it('Redis key/valueとcloseをclientへ委譲する', async () => {
+  it('Redis key/value、期限、closeをclientへ委譲する', async () => {
     const calls: string[] = []
+    const errors: string[] = []
+    const listeners = new Map<string, (error: Error) => void>()
     const client: RedisClient = {
-      set: async (key, value) => {
-        calls.push(`${key}:${value}`)
+      get: async (key) => `value of ${key}`,
+      set: async (...arguments_: unknown[]) => {
+        calls.push(arguments_.join(':'))
       },
+      disconnect: () => calls.push('disconnect'),
+      on: (name: string, listener: (error: Error) => void) => listeners.set(name, listener),
       quit: async () => {
         calls.push('quit')
       },
     }
-    const store = new RedisKeyValueStore('redis://localhost', () => client)
+    const store = new RedisKeyValueStore(
+      'redis://localhost',
+      { info: () => undefined, error: (message) => errors.push(message) },
+      () => client
+    )
 
+    assert.equal(await store.get('key'), 'value of key')
     await store.set('key', 1)
+    await store.set('key', 2, 500)
     await store.close()
+    client.quit = async () => Promise.reject(new Error('not connected'))
+    await store.close()
+    assert.deepEqual(calls, ['key:1', 'key:2:PX:500', 'quit', 'disconnect'])
 
-    assert.deepEqual(calls, ['key:1', 'quit'])
+    // 接続の問題は、つながり直すまで1度だけ記録する
+    for (const name of ['error', 'error', 'ready', 'error']) listeners.get(name)?.(new Error())
+    assert.equal(errors.length, 2)
   })
 
   it('NostrPublisherが生成eventをrelayへpublishする', async () => {

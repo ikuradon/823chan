@@ -4,18 +4,17 @@ import type { ScheduledTask, TaskFn, TaskOptions } from 'node-cron'
 import type { Event } from 'nostr-tools/core'
 
 import type { Clock } from '@/core/clock.js'
-import type { BotState } from '@/core/state.js'
+import type { BotState, Reminder } from '@/core/state.js'
 import { countUserEvents, generateRanking } from '@/features/relay-stats/commands.js'
-import type { CurrencyRateProvider, Healthcheck, RelayQuery } from '@/ports/external-services.js'
+import type { Healthcheck, RelayQuery } from '@/ports/external-services.js'
 import type { Logger } from '@/ports/logger.js'
 import type { MemoryStore } from '@/ports/memory-store.js'
 import type { Publisher } from '@/ports/publisher.js'
-import type { RelayClient } from '@/ports/relay-client.js'
+import { type RelayClient, RelayPublishError } from '@/ports/relay-client.js'
 
 export const JOB_SCHEDULES = {
   dailyRanking: '0 0 * * *',
   saveMemory: '*/5 * * * *',
-  updateCurrency: '*/5 * * * *',
   deliverReminders: '*/30 * * * * *',
   healthcheck: '* * * * *',
 } as const
@@ -27,7 +26,6 @@ export interface JobDependencies {
   memoryStore: MemoryStore
   publisher: Publisher
   relayQuery: RelayQuery
-  currencyRates: CurrencyRateProvider
   healthcheck?: Healthcheck
   relay: Pick<RelayClient, 'getStatus'>
   clock: Clock
@@ -77,13 +75,6 @@ export function registerJobs(
       inFlightJobs
     ),
     schedule(
-      'updateCurrency',
-      () => runCurrencyUpdate(dependencies),
-      dependencies,
-      scheduler,
-      inFlightJobs
-    ),
-    schedule(
       'deliverReminders',
       () => runReminderDelivery(dependencies),
       dependencies,
@@ -126,79 +117,135 @@ export async function runDailyRanking(
     until: getUnixTime(until),
   })
 
+  const failures: unknown[] = []
   for (const { kind, label } of [
     { kind: 1, label: 'ノート' },
     { kind: 6, label: 'リポスト' },
     { kind: 7, label: 'リアクション' },
   ]) {
-    const ranking = await generateRanking(
-      countUserEvents(events.filter((event) => event.kind === kind)),
-      dependencies.relayQuery
-    )
-    await dependencies.publisher.post(
-      `${label}(kind: ${kind})ランキングです！\n集計期間：${format(
-        yesterday,
-        'yyyy-MM-dd HH:mm'
-      )} → ${format(until, 'yyyy-MM-dd HH:mm')}\n\n${ranking}`
-    )
+    try {
+      const ranking = await generateRanking(
+        countUserEvents(events.filter((event) => event.kind === kind)),
+        dependencies.relayQuery
+      )
+      await dependencies.publisher.post(
+        `${label}(kind: ${kind})ランキングです！\n集計期間：${format(
+          yesterday,
+          'yyyy-MM-dd HH:mm'
+        )} → ${format(until, 'yyyy-MM-dd HH:mm')}\n\n${ranking}`,
+        null,
+        { priority: true }
+      )
+    } catch (error) {
+      failures.push(new Error(`${label}ランキングを投稿できませんでした`, { cause: error }))
+    }
+  }
+  // 1つが失敗しても残りを投稿してから、失敗を伝える
+  if (failures.length > 0) {
+    throw failures.length === 1
+      ? failures[0]
+      : new AggregateError(failures, 'ランキングの投稿に失敗しました')
   }
 }
 
-export async function runCurrencyUpdate(
-  dependencies: Pick<JobDependencies, 'clock' | 'currencyRates' | 'state'>
-): Promise<void> {
-  const rates = await dependencies.currencyRates.getRates()
-  dependencies.state.system.currencyData = {
-    ...rates,
-    updateAt: dependencies.clock.unixTime(),
-  }
+/** 投稿の待ち行列にリマインダのために空けてある数より、少なく区切る。 */
+const REMINDER_BATCH_SIZE = 50
+const REMINDER_RETRY_LIMIT_MS = 24 * 60 * 60 * 1_000
+/** この間の送り直しは同じevent idにする。応答だけが届かなかったときに2通にならない。 */
+const SAME_EVENT_MS = 10 * 60 * 1_000
+
+interface DeliveryAttempts {
+  firstAt: number
+  lastAt: number
+  targetCreatedAt: number
 }
+
+/** 起動してからの配信の記録。保存しないので、停止中に時刻を過ぎた予定も送られる。 */
+const deliveryAttempts = new WeakMap<Reminder, DeliveryAttempts>()
+
+type ReminderDeliveryDependencies = Pick<
+  JobDependencies,
+  'clock' | 'logger' | 'memoryStore' | 'publisher' | 'state'
+>
 
 export async function runReminderDelivery(
-  dependencies: Pick<JobDependencies, 'clock' | 'logger' | 'memoryStore' | 'publisher' | 'state'>
+  dependencies: ReminderDeliveryDependencies
 ): Promise<void> {
+  const { state } = dependencies
   const current = dependencies.clock.now().getTime()
-  const dueReminders = dependencies.state.system.reminderList.filter(
-    (reminder) => reminder.remindAt <= current
-  )
+  const lastAttempt = (reminder: Reminder) => deliveryAttempts.get(reminder)?.lastAt ?? 0
+  // 送れなかったものがほかを待たせないよう、まだ試していないものから送る
+  const due = state.system.reminderList
+    .filter((reminder) => reminder.remindAt <= current)
+    .sort((a, b) => lastAttempt(a) - lastAttempt(b))
 
-  const results = await Promise.all(
-    dueReminders.map(async (reminder) => {
-      const target: Event = {
-        id: reminder.eventId,
-        pubkey: reminder.eventPubkey,
-        kind: reminder.eventKind,
-        tags: reminder.eventTags,
-        content: '',
-        created_at: dependencies.clock.unixTime(),
-        sig: '',
-      }
-      const message = reminder.content.length === 0 ? '((🔔))' : `((🔔)) ${reminder.content}`
-      try {
-        await dependencies.publisher.reply(message, target)
-        return { delivered: true, reminder } as const
-      } catch (error) {
-        dependencies.logger.error('reminderの配信に失敗しました', {
-          eventId: reminder.eventId,
-          remindAt: reminder.remindAt,
-          error,
-        })
-        return { delivered: false, reminder } as const
-      }
-    })
-  )
-
-  const deliveredReminders = new Set(
-    results.filter((result) => result.delivered).map((result) => result.reminder)
-  )
-  if (deliveredReminders.size === 0) {
-    return
+  for (let start = 0; start < due.length; start += REMINDER_BATCH_SIZE) {
+    const batch = due
+      .slice(start, start + REMINDER_BATCH_SIZE)
+      .filter((reminder) => state.system.reminderList.includes(reminder))
+    const outcomes = await Promise.all(
+      batch.map((reminder) => deliverReminder(reminder, dependencies))
+    )
+    const finished = new Set(batch.filter((_, index) => outcomes[index] !== 'retry'))
+    if (finished.size > 0) {
+      state.system.reminderList = state.system.reminderList.filter(
+        (reminder) => !finished.has(reminder)
+      )
+      dependencies.memoryStore.save(state)
+    } else if (batch.length > 0) {
+      // リレーに送れない状態なので、残りは次の回にする
+      return
+    }
   }
+}
 
-  dependencies.state.system.reminderList = dependencies.state.system.reminderList.filter(
-    (reminder) => !deliveredReminders.has(reminder)
+async function deliverReminder(
+  reminder: Reminder,
+  { clock, logger, publisher }: ReminderDeliveryDependencies
+): Promise<'delivered' | 'abandoned' | 'retry'> {
+  const now = clock.now().getTime()
+  const attempts = deliveryAttempts.get(reminder) ?? {
+    firstAt: now,
+    lastAt: now,
+    targetCreatedAt: clock.unixTime(),
+  }
+  attempts.lastAt = now
+  if (now - attempts.targetCreatedAt * 1_000 >= SAME_EVENT_MS) {
+    attempts.targetCreatedAt = clock.unixTime()
+  }
+  deliveryAttempts.set(reminder, attempts)
+
+  const target: Event = {
+    id: reminder.eventId,
+    pubkey: reminder.eventPubkey,
+    kind: reminder.eventKind,
+    tags: reminder.eventTags,
+    content: '',
+    created_at: attempts.targetCreatedAt,
+    sig: '',
+  }
+  const message = reminder.content.length === 0 ? '((🔔))' : `((🔔)) ${reminder.content}`
+  try {
+    await publisher.reply(message, target, { priority: true })
+    return 'delivered'
+  } catch (error) {
+    const abandoned =
+      isPermanentRejection(error) || now - attempts.firstAt >= REMINDER_RETRY_LIMIT_MS
+    logger.error(
+      abandoned ? 'reminderを配信できないため取り除きます' : 'reminderの配信に失敗しました',
+      { eventId: reminder.eventId, remindAt: reminder.remindAt, error }
+    )
+    return abandoned ? 'abandoned' : 'retry'
+  }
+}
+
+/** リレーがこのeventを断った。混雑やリレー側の障害は、送り直せば通ることがある。 */
+function isPermanentRejection(error: unknown): boolean {
+  return (
+    error instanceof RelayPublishError &&
+    error.code === 'relay-rejected' &&
+    !/^(?:rate-limited|error|auth-required):/i.test(error.message)
   )
-  dependencies.memoryStore.save(dependencies.state)
 }
 
 export async function runHealthcheck(

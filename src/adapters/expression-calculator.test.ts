@@ -39,6 +39,21 @@ describe('ExpressionCalculator', () => {
     assert.equal(await calculator.calculate('sin(pi)'), '0')
   })
 
+  it('tanhは大きな値で1に収まり、境目の前後でも同じ答えになる', async () => {
+    assert.equal(
+      await calculator.calculate('tanh(20)'),
+      '0.9999999999999999915032914894168220454386'
+    )
+    assert.equal(await calculator.calculate('tanh(99)'), '1')
+    assert.equal(await calculator.calculate('tanh(101)'), '1')
+    assert.equal(await calculator.calculate('tanh(-9999)'), '-1')
+    assert.equal(await calculator.calculate('tanh(-101) + 1'), '0')
+
+    const startedAt = performance.now()
+    assert.equal(await calculator.calculate('tanh(300000)'), '1')
+    assert.ok(performance.now() - startedAt < 2_000)
+  })
+
   it('精度内で正確に表せる小数は整数へ丸めない', async () => {
     assert.equal(await calculator.calculate('10^-36'), '1e-36')
     assert.equal(await calculator.calculate('1 + 10^-36'), '1.000000000000000000000000000000000001')

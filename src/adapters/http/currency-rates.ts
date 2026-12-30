@@ -6,19 +6,20 @@ export class CoinGeckoCurrencyRateProvider implements CurrencyRateProvider {
   constructor(private readonly http: AxiosInstance) {}
 
   async getRates(): Promise<CurrencyRates> {
-    const [bitcoinResponse, fiatResponse] = await Promise.all([
-      this.http.get<unknown>('https://api.coingecko.com/api/v3/exchange_rates'),
-      this.http.get<unknown>(
-        'https://api.coingecko.com/api/v3/simple/price?ids=usd&vs_currencies=jpy'
-      ),
-    ])
-
+    const { data } = await this.http.get<unknown>('https://api.coingecko.com/api/v3/exchange_rates')
     return {
-      btc2usd: readNumber(bitcoinResponse.data, ['rates', 'usd', 'value']),
-      btc2jpy: readNumber(bitcoinResponse.data, ['rates', 'jpy', 'value']),
-      usd2jpy: readNumber(fiatResponse.data, ['usd', 'jpy']),
+      btc2usd: readRate(data, 'usd'),
+      btc2jpy: readRate(data, 'jpy'),
     }
   }
+}
+
+function readRate(response: unknown, currency: string): number {
+  const rate = readNumber(response, ['rates', currency, 'value'])
+  if (rate <= 0) {
+    throw new Error(`currency API responseの${currency}が正の数ではありません`)
+  }
+  return rate
 }
 
 function readNumber(value: unknown, path: readonly string[]): number {

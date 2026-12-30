@@ -1,10 +1,14 @@
 import type { Event } from 'nostr-tools/core'
 
 import type { RelayTransport } from '@/adapters/nostr-relay.js'
-import { RelayPublishError } from '@/ports/relay-client.js'
+import { type PublishOptions, RelayPublishError } from '@/ports/relay-client.js'
 
 const DEFAULT_PUBLISH_QUEUE_LIMIT = 100
 const DEFAULT_PUBLISH_TTL_MS = 60_000
+/** 応答のないeventを送り直す回数の上限。 */
+const MAX_UNANSWERED_ATTEMPTS = 3
+/** 続けてこの数のeventに応答がなければ、接続の方を疑ってつなぎ直す。 */
+const UNANSWERED_BEFORE_RECONNECT = 2
 
 export interface RelayPublishQueueOptions {
   publishQueueLimit?: number
@@ -16,6 +20,10 @@ export interface RelayPublishQueueOptions {
 
 interface QueuedPublish {
   event: Event
+  priority: boolean
+  unansweredAttempts: number
+  /** 応答がなくて後ろへ回した。優先のeventでも、ほかより先にはしない。 */
+  postponed: boolean
   resolve(reason: string): void
   reject(error: Error): void
   expiresAt: number
@@ -33,6 +41,8 @@ export class RelayPublishQueue {
   private readonly queue: QueuedPublish[] = []
   private activePublish?: QueuedPublish
   private flushing = false
+  /** 最後に応答があってから、応答のなかったeventのID。同じeventは何度でも1つと数える。 */
+  private readonly unansweredIds = new Set<string>()
   private closed = false
 
   constructor(options: RelayPublishQueueOptions) {
@@ -50,11 +60,11 @@ export class RelayPublishQueue {
     return this.queue.length + (this.activePublish === undefined ? 0 : 1)
   }
 
-  publish(event: Event): Promise<string> {
+  publish(event: Event, { priority = false }: PublishOptions = {}): Promise<string> {
     if (this.closed) {
       return Promise.reject(new RelayPublishError('client-closed', 'リレー接続は終了しています'))
     }
-    if (this.size >= this.publishQueueLimit) {
+    if (this.countWaiting(priority) >= this.publishQueueLimit) {
       return Promise.reject(
         new RelayPublishError('queue-full', 'リレーのpublish queueが上限に達しました')
       )
@@ -64,6 +74,9 @@ export class RelayPublishQueue {
       const expiresAt = this.now() + this.publishTtlMs
       const entry: QueuedPublish = {
         event,
+        priority,
+        unansweredAttempts: 0,
+        postponed: false,
         resolve,
         reject,
         expiresAt,
@@ -72,7 +85,7 @@ export class RelayPublishQueue {
         }, this.publishTtlMs),
         settled: false,
       }
-      this.queue.push(entry)
+      this.enqueue(entry)
       this.flush()
     })
   }
@@ -108,6 +121,21 @@ export class RelayPublishQueue {
     }
   }
 
+  private countWaiting(priority: boolean): number {
+    const entries =
+      this.activePublish === undefined ? this.queue : [...this.queue, this.activePublish]
+    return entries.filter((entry) => entry.priority === priority).length
+  }
+
+  /** 優先のeventは、優先でないものより前の最後尾に入れる。 */
+  private enqueue(entry: QueuedPublish): void {
+    const index =
+      entry.priority && !entry.postponed
+        ? this.queue.findIndex(({ priority, postponed }) => !priority || postponed)
+        : -1
+    this.queue.splice(index < 0 ? this.queue.length : index, 0, entry)
+  }
+
   private async run(): Promise<void> {
     while (!this.closed) {
       const relay = this.getConnectedRelay()
@@ -130,9 +158,26 @@ export class RelayPublishQueue {
       this.activePublish = entry
       try {
         const reason = await relay.publish(entry.event)
+        this.unansweredIds.clear()
         this.resolve(entry, reason)
       } catch (error) {
-        if (entry.settled || this.closed) {
+        const unanswered = this.isUnanswered(relay, error)
+        if (unanswered) {
+          this.unansweredIds.add(entry.event.id)
+        } else {
+          this.unansweredIds.clear()
+        }
+        if (this.closed) {
+          continue
+        } else if (unanswered) {
+          this.activePublish = undefined
+          this.postpone(entry, error)
+          if (this.unansweredIds.size >= UNANSWERED_BEFORE_RECONNECT) {
+            this.unansweredIds.clear()
+            this.onTransientFailure(relay, error)
+            return
+          }
+        } else if (entry.settled) {
           continue
         } else if (isDuplicatePublish(error)) {
           this.resolve(entry, error instanceof Error ? error.message : 'duplicate')
@@ -158,6 +203,31 @@ export class RelayPublishQueue {
           this.activePublish = undefined
         }
       }
+    }
+  }
+
+  /** 接続は生きているのに、このeventへの応答だけがなかった。 */
+  private isUnanswered(relay: RelayTransport, error: unknown): boolean {
+    return (
+      relay.connected &&
+      this.getConnectedRelay() === relay &&
+      error instanceof Error &&
+      error.message === 'publish timed out'
+    )
+  }
+
+  /** ほかのeventを待たせないよう後ろへ回し、上限まで送ったものはあきらめる。 */
+  private postpone(entry: QueuedPublish, error: unknown): void {
+    if (entry.settled) {
+      return
+    }
+    entry.lastFailure = error
+    entry.unansweredAttempts += 1
+    if (entry.unansweredAttempts >= MAX_UNANSWERED_ATTEMPTS) {
+      this.reject(entry, createExpirationError(entry))
+    } else {
+      entry.postponed = true
+      this.enqueue(entry)
     }
   }
 

@@ -8,7 +8,7 @@ import { createAccessCommands } from '@/features/access/commands.js'
 import { createCommandRegistry } from '@/features/registry.js'
 import { createSearchCommands } from '@/features/search/commands.js'
 import { createWeatherCommands } from '@/features/weather/commands.js'
-import type { NoteSearchResult } from '@/ports/external-services.js'
+import { ServiceBusyError, type NoteSearchResult } from '@/ports/external-services.js'
 
 const commands = createCommandRegistry({
   basic: {
@@ -16,6 +16,8 @@ const commands = createCommandRegistry({
     reactions: { randomEmoji: () => '⭐' },
   },
   access: { adminHex: 'admin' },
+  currency: { rates: { getRates: async () => ({ btc2usd: 100, btc2jpy: 15_000 }) } },
+  reminder: { logger: { info: () => undefined, error: () => undefined } },
   search: {
     calculator: { calculate: async () => '2' },
     search: { search: async () => ({ status: 'found', noteIds: ['00'.repeat(32)] }) },
@@ -117,6 +119,7 @@ describe('command behavior', () => {
     const failingCommands = createAccessCommands({
       adminHex: 'admin',
       keyValueStore: {
+        get: async () => null,
         set: async () => {
           throw new Error('redis down')
         },
@@ -126,6 +129,37 @@ describe('command behavior', () => {
     assert.deepEqual(await execute('passport', { commands: failingCommands }), [
       '正しく処理できませんでした…',
     ])
+  })
+
+  it('許可証は8日で消えるように保存し、もっと長いものは縮めない', async () => {
+    const values = new Map<string, unknown[]>()
+    const accessCommands = createAccessCommands({
+      adminHex: 'admin',
+      keyValueStore: {
+        get: async (key) => values.get(key)?.[0]?.toString() ?? null,
+        set: async (key, ...value) => {
+          values.set(key, value)
+        },
+        close: async () => undefined,
+      },
+    })
+    const now = new Date('2026-07-25T00:00:00+09:00')
+    const day = 24 * 60 * 60 * 1_000
+    const ask = (content: string) => execute(content, { commands: accessCommands, now })
+    const week = now.getTime() + 7 * day
+
+    assert.match((await ask('passport'))[0] ?? '', /\n2026-08-01 00:00 まで/)
+    assert.deepEqual(values.get('passport-author'), [week, 8 * day])
+    values.set('passport-author', [week - 1])
+    await ask('passport')
+    assert.deepEqual(values.get('passport-author'), [week, 8 * day])
+    values.set('passport-author', [week + day])
+    assert.match((await ask('passport'))[0] ?? '', /\n2026-08-02 00:00 まで/)
+    assert.deepEqual(values.get('passport-author'), [week + day])
+
+    // 通知の設定は消えない
+    await ask('push note off')
+    assert.deepEqual(values.get('push-author-1'), [0])
   })
 
   it('helpをregistry metadataから生成する', async () => {
@@ -287,6 +321,15 @@ describe('command behavior', () => {
     assert.equal(await ask('東京の天気図'), '現在の天気図です！\nhttps://weather.example/map.png')
   })
 
+  it('長い文でも、場所と天気の問いに時間をかけずに答える', async () => {
+    const long = 'あ'.repeat(60_000)
+    const startedAt = performance.now()
+    assert.deepEqual(await execute(`${long} 東京はどこ`), ['東京は東京都にあるみたいです！'])
+    assert.deepEqual(await execute(`${long} 東京の天気`), ['知らない場所です…'])
+    await execute(`${long}の天気図`)
+    assert.ok(performance.now() - startedAt < 3_000)
+  })
+
   it('外部serviceに失敗したら理由をlogに残して返信し、ひまわりのcacheは変えない', async () => {
     const errors: unknown[][] = []
     const fail = async () => Promise.reject(new Error('upload failed'))
@@ -324,6 +367,32 @@ describe('command behavior', () => {
     assert.equal(errors.length, contents.length)
     assert.match(String(errors[0]?.[1]), /upload failed/)
   })
+
+  it('画像の作成が混み合っていたら、そう答えてlogには残さない', async () => {
+    const errors: unknown[] = []
+    const busy = async () => Promise.reject(new ServiceBusyError())
+    const weatherCommands = createWeatherCommands({
+      locations: { find: async () => null },
+      weather: {
+        getForecast: async () => null,
+        getWeatherMapUrl: async () => '',
+        getLatestHimawariTarget: async () => ({
+          baseTime: '20260725000000',
+          validTime: '20260725000000',
+          observedAt: new Date('2026-07-25T00:00:00+09:00'),
+        }),
+        renderHimawari: busy,
+        renderRadar: busy,
+      },
+      logger: { info: () => undefined, error: (message) => errors.push(message) },
+    })
+    for (const content of ['ひまわり', 'weather radar 東京']) {
+      assert.deepEqual(await execute(content, { commands: weatherCommands }), [
+        '画像の作成が混み合っています…\n少し待ってからもう一度試してください！',
+      ])
+    }
+    assert.deepEqual(errors, [])
+  })
 })
 
 async function execute(
@@ -350,6 +419,7 @@ async function execute(
     },
     react: async () => undefined,
     requestShutdown: () => undefined,
+    saveState: () => undefined,
   })
   return replies
 }

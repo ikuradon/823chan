@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { AxiosError, AxiosHeaders, type AxiosInstance } from 'axios'
 
@@ -22,26 +23,26 @@ describe('HTTP adapters', () => {
   })
 
   it('currency responseを共通rateへ変換する', async () => {
-    let call = 0
+    const urls: string[] = []
+    const recorded: unknown = JSON.parse(
+      readFileSync(new URL('./fixtures/coingecko-exchange-rates.json', import.meta.url), 'utf8')
+    )
     const provider = new CoinGeckoCurrencyRateProvider(
       fakeHttp({
-        get: async () => {
-          call += 1
-          return call === 1
-            ? { data: { rates: { usd: { value: 10 }, jpy: { value: 1_500 } } } }
-            : { data: { usd: { jpy: 150 } } }
+        get: async (url: string) => {
+          urls.push(url)
+          return { data: recorded }
         },
       })
     )
 
-    assert.deepEqual(await provider.getRates(), {
-      btc2usd: 10,
-      btc2jpy: 1_500,
-      usd2jpy: 150,
-    })
+    assert.deepEqual(await provider.getRates(), { btc2usd: 48_656.329, btc2jpy: 7_904_832.928 })
+    assert.deepEqual(urls, ['https://api.coingecko.com/api/v3/exchange_rates'])
 
-    const invalid = new CoinGeckoCurrencyRateProvider(fakeHttp({ get: async () => ({ data: {} }) }))
-    await assert.rejects(invalid.getRates(), /currency API response/)
+    for (const data of [{}, { rates: { usd: { value: 0 }, jpy: { value: 1 } } }]) {
+      const invalid = new CoinGeckoCurrencyRateProvider(fakeHttp({ get: async () => ({ data }) }))
+      await assert.rejects(invalid.getRates(), /currency API response/)
+    }
   })
 
   it('locationのempty responseと不正responseを区別する', async () => {

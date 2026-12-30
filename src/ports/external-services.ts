@@ -1,6 +1,14 @@
 import type { Event } from 'nostr-tools/core'
 import type { Filter } from 'nostr-tools/filter'
 
+/** 混み合っていて、今は引き受けられない。 */
+export class ServiceBusyError extends Error {
+  constructor(message = '混み合っているため受け付けられません') {
+    super(message)
+    this.name = 'ServiceBusyError'
+  }
+}
+
 export interface Calculator {
   calculate(input: string): Promise<string>
 }
@@ -18,7 +26,6 @@ export interface BlockHeightProvider {
 export interface CurrencyRates {
   btc2usd: number
   btc2jpy: number
-  usd2jpy: number
 }
 
 export interface CurrencyRateProvider {
@@ -117,7 +124,9 @@ export interface NoteSearch {
 }
 
 export interface KeyValueStore {
-  set(key: string, value: string | number): Promise<void>
+  get(key: string): Promise<string | null>
+  /** `lifetimeMs` を過ぎたら消える。指定がなければ消えない。 */
+  set(key: string, value: string | number, lifetimeMs?: number): Promise<void>
   close(): Promise<void>
 }
 

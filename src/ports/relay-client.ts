@@ -41,10 +41,15 @@ export class RelayPublishError extends Error {
   }
 }
 
+export interface PublishOptions {
+  /** ほかのeventより先に送る。待ち行列の上限も別に数える。 */
+  priority?: boolean
+}
+
 export interface RelayClient {
   connect(): Promise<void>
   getStatus(): RelayStatus
-  publish(event: Event): Promise<string>
+  publish(event: Event, options?: PublishOptions): Promise<string>
   subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): RelaySubscription
   close(): void
 }

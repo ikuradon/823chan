@@ -4,9 +4,11 @@ import type { AxiosInstance } from 'axios'
 import type { ImageHost } from '@/adapters/http/image-host.js'
 import { TileMap } from '@/adapters/http/tile-map.js'
 import { TimedCache } from '@/adapters/http/timed-cache.js'
+import { TaskQueue } from '@/adapters/task-queue.js'
 import type { Clock } from '@/core/clock.js'
 import { FORECAST_POINTS } from '@/data/forecast-points.js'
 import { HIMAWARI_CREDIT, RADAR_CREDIT } from '@/data/map-credits.js'
+import { ServiceBusyError } from '@/ports/external-services.js'
 import type {
   ForecastReport,
   HimawariImage,
@@ -31,6 +33,11 @@ const TARGET_TIME_LIFETIME = MINUTE
 /** 区域の表は年に数回しか変わらない。 */
 const AREA_LIFETIME = DAY
 const IMAGE_LIFETIME = 10 * MINUTE
+
+/** 地図画像はtileを集めてuploadするので、作る数を全体で抑える。作ってある画像は数えない。 */
+const MAX_CONCURRENT_RENDERS = 2
+const MAX_WAITING_RENDERS = 10
+const MAX_RENDERS_PER_MINUTE = 10
 
 /** 府県予報区のうち、予報と概況が隣の予報区のfileに入っているもの。 */
 const FORECAST_FILES: Readonly<Record<string, string>> = { '014030': '014100', '460040': '460100' }
@@ -87,6 +94,11 @@ export class JmaWeatherProvider implements WeatherProvider {
   private readonly municipalities: TimedCache<{ code: string; town: string | undefined } | null>
   private readonly imageUrls: TimedCache<string>
   private readonly tileMap: TileMap
+  private readonly renderQueue = new TaskQueue({
+    concurrency: MAX_CONCURRENT_RENDERS,
+    maxWaiting: MAX_WAITING_RENDERS,
+  })
+  private renderedAt: number[] = []
 
   constructor(
     private readonly http: AxiosInstance,
@@ -238,7 +250,7 @@ export class JmaWeatherProvider implements WeatherProvider {
 
   async renderHimawari(target: HimawariTarget): Promise<HimawariImage> {
     const title = `himawari-${target.baseTime}`
-    const url = await this.imageUrls.get(title, IMAGE_LIFETIME, async () => {
+    const url = await this.getImageUrl(title, async () => {
       const image = await this.tileMap.render(
         [137, 34.5],
         5,
@@ -269,7 +281,7 @@ export class JmaWeatherProvider implements WeatherProvider {
     }
 
     const key = `radar-${target.baseTime}-${place.coordinates.join()}`
-    const url = await this.imageUrls.get(key, IMAGE_LIFETIME, async () => {
+    const url = await this.getImageUrl(key, async () => {
       const image = await this.tileMap.render(
         place.coordinates,
         9,
@@ -289,6 +301,18 @@ export class JmaWeatherProvider implements WeatherProvider {
       return this.imageHost.upload(`radar-${this.clock.unixTime()}`, image)
     })
     return { locationTitle: place.title, url }
+  }
+
+  private getImageUrl(key: string, render: () => Promise<string>): Promise<string> {
+    return this.imageUrls.get(key, IMAGE_LIFETIME, async () => {
+      const now = this.clock.now().getTime()
+      this.renderedAt = this.renderedAt.filter((time) => time <= now && now - time < MINUTE)
+      if (this.renderedAt.length >= MAX_RENDERS_PER_MINUTE) {
+        throw new ServiceBusyError()
+      }
+      this.renderedAt.push(now)
+      return this.renderQueue.run(render)
+    })
   }
 
   /** 障害時のHTMLや空の応答をcacheしないよう、形の確認までを1回の取得とする。 */

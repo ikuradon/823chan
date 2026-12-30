@@ -1,6 +1,6 @@
 # Current Architecture
 
-更新日: 2026-07-25
+更新日: 2026-12-30
 
 ## 概要
 
@@ -39,17 +39,18 @@ importしただけではBotの起動、network接続、file writeを行わない
 - `dispatcher.ts`: registry順序と `runWhenAlreadyHandled` の適用
 - `state.ts`: `BotState` とlegacy dataのnormalize
 - `clock.ts`、`random.ts`: 時刻と乱数の差し替え境界
+- `safe-error.ts`: logとSentryに残してよいerrorの項目だけを取り出す
 
 外部I/O libraryをimportしない。
 
 ### `src/features`
 
 - `basic`: ping、dice、reaction、count、login bonus、time、help、unknown
-- `currency`: 通貨parse、換算、message
-- `reminder`: 登録、一覧、削除
+- `currency`: 通貨parse、rateの取得と使い回し、換算、message
+- `reminder`: 登録、一覧、削除。答える前に保存し、1人20件・全体2000件・文は200文字まで受け付ける
 - `weather`: location、forecast、map、himawari、radarのmessage
 - `search`: calculator command、note検索
-- `relay-stats`: info、status、ranking
+- `relay-stats`: info、status（結果を10分間共有）、ranking、載せる名前の整形
 - `access`: passport、push設定、reboot
 - `registry.ts`: 27 commandの実行順
 
@@ -71,12 +72,15 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 - `nostr-relay.ts`: Nostr transportの公開façadeとtransport生成
 - `relay-connection-supervisor.ts`: 接続状態、backoff、generation管理
 - `relay-subscription-registry.ts`: overlap再購読とevent ID dedupe
-- `relay-publish-queue.ts`: publishの上限、TTL、retry
+- `relay-publish-queue.ts`: publishの上限、TTL、retry、優先するeventの順番
 - `nostr-publisher.ts`: eventのpublish port実装
-- `file-memory-store.ts`: legacy形式の読込、normalize、atomic save
-- `strfry.ts`: timeout付き非同期process実行
-- `expression-calculator.ts`: tokenize、式parse、任意精度decimal計算
-- `redis.ts`: optional service
+- `sqlite-memory-store.ts`: `BotState` の保存先。記録のない利用者は保存しない
+- `file-memory-store.ts`: 旧JSON形式の読込とnormalize（初回起動時の取込元）
+- `task-queue.ts`: 同時実行数と待ち行列の長さに上限のある実行係。strfry、計算、地図画像の作成で使う
+- `strfry.ts`: timeout付き非同期process実行。同時に4つまで動かし、定時のrankingを先にする
+- `expression-calculator.ts`: tokenize、式parse、任意精度decimal計算。`worker-calculator.ts` が別threadで動かし、1秒で打ち切る
+- `redis.ts`: optional service。つながらないときは3秒以内に失敗させる
+- `error-reporter.ts`: 記録したerrorをSentryへ送る。要求の中身とURLのpathは送らない
 - `http/*`: external API responseのvalidationとDTO変換。`http/argus-search.ts` はsearch.yabu.me（Argus）のnote検索で、rate limitと拒否理由を `NoteSearchResult` に変換する。`http/image-host.ts` はBlossom serverへの画像upload。`http/jma-weather.ts` は気象庁の予報・天気図・雨雲・ひまわり（dataの読み方は [jma-data.md](./jma-data.md)）、`http/tile-map.ts` は地図tileの合成
 
 外部responseはadapter境界で `unknown` として受け、必要なfieldを検証する。
@@ -84,13 +88,14 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 ### `src/runtime`
 
 - `bot.ts`: connect、state load、job／subscription登録、signal wiring
-- `subscriptions.ts`: 名前応答とcommand event処理
-- `jobs.ts`: ranking、state保存、currency、reminder、healthcheck
+- `subscriptions.ts`: 名前応答、command event、削除の依頼（kind 5）の処理
+- `handled-events.ts`: 受け付ける日時の範囲と、答え終えた先の日時のeventの記録
+- `jobs.ts`: ranking、state保存、reminder、healthcheck
 - `shutdown.ts`: job停止とdrain、保存、relay／Redis closeを一度だけ行う
 
 cron jobはjob名、timezone、`noOverlap: true` を明示して登録し、非同期処理の完了まで次回実行を重複させない。失敗時はjob名とscheduleを含むlogを出力する。
 
-shutdownは新規jobを停止し、実行中jobを最大10秒drainしてから最終stateを保存し、relayとoptional serviceを閉じる。drainがtimeoutした場合は未完了job名を記録してcleanupを継続する。
+shutdownは新規jobを停止し、実行中のevent handlerとjobを共通の期限で最大5秒待ってから最終stateを保存し、relayとoptional serviceを閉じる。drainがtimeoutした場合は未完了job名を記録してcleanupを継続する。
 
 各cleanup stepは失敗を分離し、先行stepが失敗しても後続のcloseまで必ず試行する。失敗はstep名と元errorを保持し、全step終了後に単一の `AggregateError` としてcallerへ返す。
 
@@ -101,19 +106,20 @@ shutdownは新規jobを停止し、実行中jobを最大10秒drainしてから�
 - 初回接続と再接続は指数backoffとfull jitterを使い、成功するまで継続する
 - shutdownはbackoff timer、subscription、接続待機、publish待機を終了する
 - subscriptionは再接続時に直近60秒を上限として5秒overlapし、event IDをTTL付きでdedupeする
-- 切断中publishはmemory上の上限100件、TTL 60秒のqueueで保持する
+- 切断中publishはmemory上の上限100件、TTL 60秒のqueueで保持する。リマインダとrankingは先に送り、上限も別に100件数える
 - transport errorとtimeoutだけ同じ署名済みeventをretryし、relayの明示的な拒否はcallerへ返す
+- 接続は生きていて1つのeventにだけ応答がないときは、そのeventを後ろへ回し、3回であきらめる。続けて2つのeventに応答がなければつなぎ直す
 - publishの一時障害は接続状態、OS／network error code、message fallbackの順に分類する
 - active transportの一時障害は該当generationだけを終了し、backoff後の新connectionからqueueを再送する
 - healthcheckはrelayが`connected`の場合だけ成功pingを送信する
 
 subscriptionのEOSEは再接続ごとに発生し得るため、利用者向けの「準備完了」投稿はruntime側で初回の一度だけに制限する。
 
-reminder配信はreminder単位で成功／失敗を記録し、成功分だけstateから除去して即時保存する。失敗分はstateへ残し、次回jobでretryする。
+reminder配信はreminder単位で成功／失敗を記録し、成功分だけstateから除去して即時保存する。失敗分はstateへ残し、次回jobでretryする。50件ずつ送り、まだ試していないものを先にする。relayが断ったものと、起動してから1日送れなかったものは取り除く。元のnoteを本人が削除したreminderも取り除く。
 
 ## State ownership
 
-`BotState` はruntimeが所有し、command contextへ対象の `SystemState` と `UserState` を渡す。永続化形式に存在する特殊key `"_"` は `FileMemoryStore` の外へ漏らさない。schema versionがないlegacy dataはversion 0として読み込み、現行version 1へnormalizeする。未来versionはdata破損を避けるため起動時に拒否する。
+`BotState` はruntimeが所有し、command contextへ対象の `SystemState` と `UserState` を渡す。永続化形式に存在する特殊key `"_"` は旧JSONの読込の外へ漏らさない。schema versionがないlegacy dataはversion 0として読み込み、現行version 1へnormalizeする。未来versionはdata破損を避けるため起動時に拒否する。
 
 ```text
 BotState
@@ -121,7 +127,7 @@ BotState
   users: Map<pubkey, UserState>
 ```
 
-command処理後は同じ `UserState` をusers mapへ戻す。cron jobは `SystemState` のcurrency、reminder、cacheを更新する。
+command処理の前に `UserState` をusers mapへ入れ、続けて来たeventでも同じものを使う。答え終えた先の日時のeventは `meta` tableにJSONで保存するので、schema versionは変わらない。cron jobは `SystemState` のreminderを、換算commandはcurrency（聞かれたときに取得し10分間使い回す）を更新する。
 
 ## Command dispatch
 

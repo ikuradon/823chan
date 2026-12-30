@@ -1,11 +1,22 @@
 import { format, fromUnixTime } from 'date-fns'
 
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
-import type { CurrencyData } from '@/core/state.js'
+import type { CurrencyRateProvider } from '@/ports/external-services.js'
+import { type ConversionRates, createRateSource, type RateSource } from './rates.js'
 
 type Currency = 'sat' | 'btc' | 'jpy' | 'usd'
 
-export function createCurrencyCommands(): CommandDefinition[] {
+export interface CurrencyCommandDependencies {
+  rates: CurrencyRateProvider
+}
+
+const NOT_UNDERSTOOD = 'わかりませんでした…'
+const RATES_UNAVAILABLE = '取得に失敗しました…'
+
+export function createCurrencyCommands(
+  dependencies: CurrencyCommandDependencies
+): CommandDefinition[] {
+  const rateSource = createRateSource(dependencies.rates)
   return [
     defineCommand({
       name: 'fiat-conversion',
@@ -21,21 +32,25 @@ export function createCurrencyCommands(): CommandDefinition[] {
         const [rawCurrency = '', ...rawPrice] = match[1].split(' ')
         return {
           currency: parseCurrency(rawCurrency),
-          price: Number(rawPrice.join(' ')),
+          price: parsePrice(rawPrice.join(' ')),
         }
       },
       handle: async (context, match) => {
-        const message =
-          match.currency === null
-            ? 'わかりませんでした…'
-            : formatConversions(match.currency, match.price, context.system.currencyData)
-        await context.reply(message)
+        const { currency, price } = match
+        if (currency === null || price === null) {
+          await context.reply(NOT_UNDERSTOOD)
+          return 'handled'
+        }
+        const rates = await rateSource(context)
+        await context.reply(
+          rates === null ? RATES_UNAVAILABLE : formatConversions(currency, price, rates)
+        )
         return 'handled'
       },
     }),
-    simpleConversionCommand('sat', /\bsatconv\s(\d+)\b/i),
-    simpleConversionCommand('jpy', /\bjpyconv\s(\d+)\b/i),
-    simpleConversionCommand('usd', /\busdconv\s(\d+)\b/i),
+    simpleConversionCommand(rateSource, 'sat', /\bsatconv\s(\d{1,3}(?:,\d{3})+|\d+)\b/i),
+    simpleConversionCommand(rateSource, 'jpy', /\bjpyconv\s(\d{1,3}(?:,\d{3})+|\d+)\b/i),
+    simpleConversionCommand(rateSource, 'usd', /\busdconv\s(\d{1,3}(?:,\d{3})+|\d+)\b/i),
   ]
 }
 
@@ -47,21 +62,38 @@ export function satoshiToBitcoin(satoshi: number): number {
   return satoshi / 100_000_000
 }
 
-function simpleConversionCommand(currency: Exclude<Currency, 'btc'>, pattern: RegExp) {
+function simpleConversionCommand(
+  rateSource: RateSource,
+  currency: Exclude<Currency, 'btc'>,
+  pattern: RegExp
+) {
   return defineCommand({
     name: `${currency}-conversion`,
     match(content) {
       const match = content.match(pattern)
-      return match === null ? null : Number(match[1])
+      return match === null ? null : { price: parsePrice(match[1]) }
     },
-    handle: async (context, price) => {
-      if (context.system.currencyData.updateAt === 0) {
-        return 'skipped'
+    handle: async (context, { price }) => {
+      if (price === null) {
+        await context.reply(NOT_UNDERSTOOD)
+        return 'handled'
       }
-      await context.reply(formatCompactConversion(currency, price, context.system.currencyData))
+      const rates = await rateSource(context)
+      await context.reply(
+        rates === null ? RATES_UNAVAILABLE : formatCompactConversion(currency, price, rates)
+      )
       return 'handled'
     },
   })
+}
+
+/** 3桁ごとの「,」は読み飛ばす。数として読めなければnull。 */
+function parsePrice(value: string): number | null {
+  const digits = value.replace(/^\s*[-+]?\d{1,3}(?:,\d{3})+(?!\d)/, (grouped) =>
+    grouped.replaceAll(',', '')
+  )
+  const price = digits.trim() === '' ? Number.NaN : Number(digits)
+  return Number.isFinite(price) ? price : null
 }
 
 function parseCurrency(value: string): Currency | null {
@@ -72,7 +104,7 @@ function parseCurrency(value: string): Currency | null {
   return null
 }
 
-function formatConversions(currency: Currency, price: number, rates: CurrencyData): string {
+function formatConversions(currency: Currency, price: number, rates: ConversionRates): string {
   const updateAt = format(fromUnixTime(rates.updateAt), 'yyyy-MM-dd HH:mm')
   const suffix = `\nupdate at: ${updateAt}\nPowered by CoinGecko`
 
@@ -103,7 +135,7 @@ function formatConversions(currency: Currency, price: number, rates: CurrencyDat
 function formatCompactConversion(
   currency: Exclude<Currency, 'btc'>,
   price: number,
-  rates: CurrencyData
+  rates: ConversionRates
 ): string {
   const updateAt = format(fromUnixTime(rates.updateAt), 'yyyy-MM-dd HH:mm')
   const suffix = `\nupdate at: ${updateAt}\nPowered by CoinGecko`
