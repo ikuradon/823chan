@@ -43,7 +43,14 @@ describe('ReminderDeletions', () => {
     })
     const entry = { number: 1, reminded: false }
     state.system.repeats = [
-      { ...note('r'), rule: { weekdays: [1] }, hour: 8, minute: 0, nextAt: 0 },
+      {
+        ...note('r'),
+        rule: { weekdays: [1] },
+        hour: 8,
+        minute: 0,
+        nextAt: 0,
+        endingNotified: false,
+      },
     ]
     state.system.entries = [
       { ...note('t'), ...entry, kind: 'todo' },

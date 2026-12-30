@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS repeating_reminders (
   hour INTEGER NOT NULL,
   minute INTEGER NOT NULL,
   next_at REAL NOT NULL,
+  ending_notified INTEGER NOT NULL,
   event_id TEXT NOT NULL,
   event_pubkey TEXT NOT NULL,
   event_kind INTEGER NOT NULL,
@@ -126,6 +127,7 @@ interface RepeatingReminderRow extends NoteRow {
   hour: number
   minute: number
   next_at: number
+  ending_notified: number
 }
 
 interface EntryRow extends NoteRow {
@@ -320,6 +322,7 @@ export class SqliteMemoryStore implements MemoryStore {
       hour: row.hour,
       minute: row.minute,
       nextAt: row.next_at,
+      endingNotified: row.ending_notified !== 0,
     }))
     system.entries = entryRows.map((row) => ({
       ...noteFields(row),
@@ -488,9 +491,9 @@ function writeRepeats(
 ): Map<RepeatingReminder, RowId> {
   const insert = database.prepare(
     `INSERT INTO repeating_reminders
-      (weekdays, month_day, hour, minute, next_at,
+      (weekdays, month_day, hour, minute, next_at, ending_notified,
        event_id, event_pubkey, event_kind, event_tags, content)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
   return writeRows(
     database,
@@ -504,6 +507,7 @@ function writeRepeats(
         repeat.hour,
         repeat.minute,
         repeat.nextAt,
+        repeat.endingNotified ? 1 : 0,
         repeat.eventId,
         repeat.eventPubkey,
         repeat.eventKind,

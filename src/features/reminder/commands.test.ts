@@ -138,6 +138,9 @@ describe('reminder command', () => {
       `remind 10分後 ラーメン\n\nメモ nostr:${secret}`,
       `${secret}\nremind 10分後 ラーメン`,
       `10分後に教えて ラーメン\n${secret}`,
+      // 見えない文字がはさまっているとき
+      `remind 10分後 ${[...secret].join('\u200b')}`,
+      `remind 毎日8時 ${[...secret].join('\ufe0f')}`,
     ]) {
       const answer = await ask(text)
       assert.match(answer, /^それは秘密鍵\(nsec\)みたいです/)

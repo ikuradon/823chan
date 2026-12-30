@@ -132,6 +132,17 @@ function registerNameResponseSubscription(
   })
 }
 
+/** くり返しのリマインダがある人だけ、話しかけた時刻を残す。長くお話がなければ、くり返しを終える。 */
+function recordTalk({ system, users }: BotState, pubkey: string, now: number): void {
+  const user = users.get(pubkey)
+  if (
+    user?.person !== undefined &&
+    system.repeats.some(({ eventPubkey }) => eventPubkey === pubkey)
+  ) {
+    user.person = { ...user.person, lastTalkAt: now }
+  }
+}
+
 async function respondToName(event: Event, dependencies: SubscriptionDependencies): Promise<void> {
   try {
     if (event.pubkey === dependencies.botPublicKey) {
@@ -139,21 +150,25 @@ async function respondToName(event: Event, dependencies: SubscriptionDependencie
     }
     const { system } = dependencies.state
     const now = dependencies.clock.unixTime()
-    if (!isAnswerableTime(event.created_at, now) || now - system.responseTimer < 30) {
+    const calledByName = /^(823|823chan|やぶみちゃん|やぶみん)$/i.test(event.content)
+    const calledOut = /(ヤッブミーン|ﾔｯﾌﾞﾐｰﾝ|やっぶみーん)/i.test(event.content)
+    if (!isAnswerableTime(event.created_at, now) || !(calledByName || calledOut)) {
+      return
+    }
+    recordTalk(dependencies.state, event.pubkey, now)
+    if (now - system.responseTimer < 30) {
       return
     }
 
     let respond: () => Promise<void>
-    if (/^(823|823chan|やぶみちゃん|やぶみん)$/i.test(event.content)) {
+    if (calledByName) {
       respond = () => dependencies.publisher.post('👋', event)
-    } else if (/(ヤッブミーン|ﾔｯﾌﾞﾐｰﾝ|やっぶみーん)/i.test(event.content)) {
+    } else {
       const shouldReply = /(ヤッブミーン|ﾔｯﾌﾞﾐｰﾝ|やっぶみーん)(!|！)/i.test(event.content)
       respond = () =>
         shouldReply
           ? dependencies.publisher.reply('＼ﾊｰｲ!🙌／', event)
           : dependencies.publisher.post('＼ﾊｰｲ!🙌／', event)
-    } else {
-      return
     }
     if (!claimEvent(system, `name:${event.id}`, event, now)) {
       return
@@ -228,9 +243,12 @@ async function handleCommandEvent(
     const now = dependencies.clock.unixTime()
     if (
       !isAnswerableTime(event.created_at, now) ||
-      isHandled(dependencies.state.system, event.id) ||
-      !replySafety.canReply(event)
+      isHandled(dependencies.state.system, event.id)
     ) {
+      return
+    }
+    recordTalk(dependencies.state, event.pubkey, now)
+    if (!replySafety.canReply(event)) {
       return
     }
     claimEvent(dependencies.state.system, event.id, event, now)
@@ -239,12 +257,6 @@ async function handleCommandEvent(
     const user = dependencies.state.users.get(event.pubkey) ?? createDefaultUserState()
     // 答えている間に同じ人から次のeventが来ても、同じstateを使う
     dependencies.state.users.set(event.pubkey, user)
-    if (
-      user.person !== undefined &&
-      dependencies.state.system.repeats.some(({ eventPubkey }) => eventPubkey === event.pubkey)
-    ) {
-      user.person = { ...user.person, lastTalkAt: now }
-    }
     let shutdownRequested = false
     const context: CommandContext = {
       event,

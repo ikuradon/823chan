@@ -6,7 +6,7 @@ import type { Event } from 'nostr-tools/core'
 import type { Clock } from '@/core/clock.js'
 import type { BotState } from '@/core/state.js'
 import { countUserEvents, generateRanking } from '@/features/relay-stats/commands.js'
-import { collectDeliveries, type Delivery } from '@/runtime/deliveries.js'
+import { collectDeliveries, type Delivery, endSilentRepeats } from '@/runtime/deliveries.js'
 import type { Healthcheck, RelayQuery } from '@/ports/external-services.js'
 import type { Logger } from '@/ports/logger.js'
 import type { MemoryStore } from '@/ports/memory-store.js'
@@ -176,6 +176,8 @@ export async function runReminderDelivery(
 ): Promise<void> {
   const { state } = dependencies
   const current = dependencies.clock.now().getTime()
+  if (dependencies.reminderDeletions.isReady() && endSilentRepeats(state, current))
+    dependencies.memoryStore.save(state)
   const lastAttempt = ({ source }: Delivery) => deliveryAttempts.get(source)?.lastAt ?? 0
   // 送れなかったものがほかを待たせないよう、まだ試していないものから送る
   const due = collectDeliveries(state, current).sort((a, b) => lastAttempt(a) - lastAttempt(b))
@@ -190,10 +192,12 @@ export async function runReminderDelivery(
     const outcomes = await Promise.all(
       batch.map((delivery) => deliverReminder(delivery, dependencies))
     )
-    const finished = batch.filter((_, index) => outcomes[index] !== 'retry')
-    if (finished.length > 0) {
+    if (outcomes.some((outcome) => outcome !== 'retry')) {
       const now = dependencies.clock.now()
-      for (const delivery of finished) delivery.finish(now)
+      batch.forEach((delivery, index) => {
+        const outcome = outcomes[index]
+        if (outcome !== 'retry') delivery.finish(now, outcome === 'delivered')
+      })
       dependencies.memoryStore.save(state)
     } else if (batch.length > 0) {
       // リレーに送れない状態なので、残りは次の回にする

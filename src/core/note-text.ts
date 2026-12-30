@@ -28,9 +28,20 @@ export function requestText(content: string): string {
   return withoutPeople(withoutCalls(content))
 }
 
-/** 秘密鍵（nsec）らしいものを含むか。含む文は、保存も返信もしない。 */
+/** 見えない文字と、文字に重ねる記号を除く。見分けるためだけに使う。 */
+export function withoutInvisible(text: string): string {
+  return text.replace(
+    /[\p{Cf}\p{Cn}\p{Co}\p{Cs}\p{M}\p{Default_Ignorable_Code_Point}\u2800]+/gu,
+    ''
+  )
+}
+
+/**
+ * 秘密鍵（nsec）らしいものを含むか。含む文は、保存も返信もしない。
+ * 間に見えない文字があっても、除けば使える鍵になるので、除いた形で見る。
+ */
 export function containsSecretKey(text: string): boolean {
-  return SECRET_KEY.test(toHalfWidth(text))
+  return SECRET_KEY.test(toHalfWidth(withoutInvisible(text)))
 }
 
 export const SECRET_KEY_WARNING =

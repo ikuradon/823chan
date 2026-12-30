@@ -57,6 +57,7 @@ export function createEntryCommands({
           // 届かなかったお知らせは、次の答えにつける
           if (isFirst && user.person !== undefined) {
             user.person = { ...user.person, noticeShown: false }
+            save(context, logger, () => undefined)
           }
           throw error
         }

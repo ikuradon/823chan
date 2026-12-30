@@ -68,8 +68,24 @@ describe('SqliteMemoryStore', () => {
           },
         ],
         repeats: [
-          { ...NOTE, rule: { weekdays: [1, 4] }, hour: 8, minute: 30, nextAt: 11, content: 'r' },
-          { ...NOTE, rule: { monthDay: 31 }, hour: 0, minute: 0, nextAt: 12, content: '' },
+          {
+            ...NOTE,
+            rule: { weekdays: [1, 4] },
+            hour: 8,
+            minute: 30,
+            nextAt: 11,
+            endingNotified: true,
+            content: 'r',
+          },
+          {
+            ...NOTE,
+            rule: { monthDay: 31 },
+            hour: 0,
+            minute: 0,
+            nextAt: 12,
+            endingNotified: false,
+            content: '',
+          },
         ],
         entries: [
           { ...NOTE, kind: 'todo', number: 4, dueAt: 13, reminded: true, content: 'a\nb' },

@@ -295,13 +295,17 @@ describe('メモ', () => {
 
 describe('todoとメモに共通すること', () => {
   it('公開のお知らせは、保存できて届いたときに1度だけ', async () => {
-    const { ask, control, user } = harness()
+    const { ask, control, saves, user } = harness()
+    const isShown = () => user.person?.noticeShown
     control.savingFails = true
     assert.equal(await ask('メモ A'), FAILED)
     assert.equal(user.person, undefined)
     control.savingFails = false
     control.replyFails = true
+    const before = saves()
     await assert.rejects(ask('メモ A'), /closed/)
+    // 再起動しても、次の答えで伝える
+    assert.deepEqual([isShown(), saves() - before], [false, 2])
     control.replyFails = false
     assert.ok((await ask('メモ B')).endsWith(NOTICE))
     assert.equal(await ask('todo C'), 'todo 1番「C」を覚えました！')
@@ -355,7 +359,12 @@ describe('todoとメモに共通すること', () => {
   it('秘密鍵が書いてあれば、覚えも返信もせずに知らせる', async () => {
     const { ask, system } = harness()
     const secret = nip19.nsecEncode(new Uint8Array(32).fill(1))
-    for (const text of [`メモ ${secret}`, `todo A\n${secret}`, `メモ 探して ${secret}`]) {
+    for (const text of [
+      `メモ ${secret}`,
+      `todo A\n${secret}`,
+      `メモ 探して ${secret}`,
+      ...HIDDEN.map((hidden) => `メモ ${withHidden(secret, hidden)}`),
+    ]) {
       const answer = await ask(text)
       assert.match(answer, /^それは秘密鍵\(nsec\)みたいです/)
       assert.ok(!answer.includes('nsec1'))
@@ -363,6 +372,13 @@ describe('todoとメモに共通すること', () => {
     assert.deepEqual(system.entries, [])
   })
 })
+
+/** 間に入れても見えない文字。 */
+const HIDDEN = ['\u200b', '\u200d', '\ufe0f', '\u2060', '\u00ad', '\u3164', '\u0301']
+
+function withHidden(text: string, hidden: string): string {
+  return [...text].join(hidden)
+}
 
 function escape(value: string): string {
   return value.replace(/[()]/g, '\\$&')

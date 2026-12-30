@@ -200,7 +200,15 @@ export function executeReminderCommand(
       {
         repeats: [
           ...repeats,
-          { ...note, rule, hour, minute, nextAt: next.getTime(), content: toStoredText(content) },
+          {
+            ...note,
+            rule,
+            hour,
+            minute,
+            nextAt: next.getTime(),
+            content: toStoredText(content),
+            endingNotified: false,
+          },
         ],
       }
     )

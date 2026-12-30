@@ -85,7 +85,7 @@ describe('選んで、順番', () => {
     const fullWidth = secret.replace(/[!-~]/g, (character) =>
       String.fromCharCode(character.charCodeAt(0) + 0xfee0)
     )
-    for (const key of [secret, fullWidth]) {
+    for (const key of [secret, fullWidth, [...secret].join('\u200b')]) {
       for (const content of [`選んで A ${key}`, `順番 ${key} ${key}`]) {
         const answer = await ask(commands, content)
         assert.match(answer, /^それは秘密鍵\(nsec\)みたいです/)
@@ -173,6 +173,8 @@ describe('これなに、unixtime', () => {
       `これなに ${npub} ${secret}`,
       `これなに ${npub}\n${secret}`,
       `${secret}\nこれなに ${npub}`,
+      `これなに ${[...secret].join('\u200b')}`,
+      `これなに nostr:${[...secret].join('\ufe0f')}`,
     ]) {
       const answer = await ask(commands, content)
       assert.match(answer, /^それは秘密鍵\(nsec\)みたいです/)
@@ -421,7 +423,14 @@ describe('わたしのデータ', () => {
     assert.doesNotMatch(await add(), /だれでも読めます/)
     await ask(entryCommands, 'メモ 鍵', { system, user })
     const [entry] = system.entries
-    const repeat = { ...entry!, rule: { weekdays: [1] }, hour: 8, minute: 0, nextAt: 0 }
+    const repeat = {
+      ...entry!,
+      rule: { weekdays: [1] },
+      hour: 8,
+      minute: 0,
+      nextAt: 0,
+      endingNotified: false,
+    }
     const others = { eventPubkey: '03'.repeat(32) }
     system.repeats = [repeat, { ...repeat, ...others }]
     system.entries = [...system.entries, { ...entry!, ...others }]

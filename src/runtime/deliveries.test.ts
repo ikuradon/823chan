@@ -69,19 +69,73 @@ describe('todoとくり返しのお知らせ', () => {
     assert.deepEqual([sent.length, nextTimes()], [1, [at('2027-01-18T08:00:00')]])
   })
 
-  it('3か月お話がなければ、最後と伝えて終える', async () => {
-    const { run, sent, state, set } = harness('2027-03-29T08:00:10')
-    addRepeat(state)
-    state.system.repeats = [{ ...state.system.repeats[0]!, nextAt: at('2027-03-29T08:00:00') }]
+  const ENDING =
+    '((🔔)) ゴミ出し\n3か月お話がなかったので、このくり返しはこれで最後にします！続けるときは、次の 2027-04-12(月) 08:00 までに、わたしに何か話しかけてください！'
+  const almostSilent = () => {
+    const result = harness('2027-03-29T08:00:10')
+    addRepeat(result.state)
+    result.state.system.repeats = [
+      { ...result.state.system.repeats[0]!, nextAt: at('2027-03-29T08:00:00') },
+    ]
+    return result
+  }
+
+  it('3か月お話がなければ最後と伝え、次の日時までお話がなければ送らずに終える', async () => {
+    const { run, sent, state, set, saves } = almostSilent()
     await run()
     assert.deepEqual([sent, state.system.repeats.length], [['((🔔)) ゴミ出し'], 1])
     set('2027-04-05T08:00:10')
     await run()
-    assert.equal(
-      sent[1],
-      '((🔔)) ゴミ出し\n3か月お話がなかったので、このくり返しはこれで最後にします！続けるときは、もう一度登録してください！'
-    )
-    assert.deepEqual(state.system.repeats, [])
+    assert.equal(sent[1], ENDING)
+    set('2027-04-12T07:59:50')
+    await run()
+    assert.equal(state.system.repeats.length, 1)
+    const before = saves()
+    set('2027-04-12T08:00:10')
+    await run()
+    assert.deepEqual([sent.length, state.system.repeats, saves() - before], [2, [], 1])
+  })
+
+  it('最後と伝えている間かあとに話しかければ、そのまま続く', async () => {
+    for (const when of ['sending', 'later']) {
+      const { run, sent, state, set, control, nextTimes, talk } = almostSilent()
+      set('2027-04-05T08:00:10')
+      if (when === 'sending') control.whileSending = talk
+      await run()
+      delete control.whileSending
+      assert.deepEqual([sent, nextTimes()], [[ENDING], [at('2027-04-12T08:00:00')]])
+      set('2027-04-11T08:00:00')
+      if (when === 'later') talk()
+      set('2027-04-12T08:00:10')
+      await run()
+      assert.deepEqual([sent[1], state.system.repeats.length], ['((🔔)) ゴミ出し', 1])
+      // また3か月たてば、もう一度伝える
+      set('2027-07-19T08:00:10')
+      await run()
+      assert.match(sent[2] ?? '', /これで最後にします/)
+      assert.equal(state.system.repeats.length, 1)
+    }
+  })
+
+  it('次の日時にbotが止まっていたら、終えずにもう一度伝える', async () => {
+    const { run, sent, state, set } = almostSilent()
+    set('2027-04-05T08:00:10')
+    await run()
+    set('2027-04-14T12:00:00')
+    await run()
+    assert.match(sent[1] ?? '', /次の 2027-04-19\(月\) 08:00 までに/)
+    assert.equal(state.system.repeats.length, 1)
+  })
+
+  it('最後のお知らせが届かなければ、終えずに次の日時にもう一度伝える', async () => {
+    const { run, sent, set, control } = almostSilent()
+    set('2027-04-05T08:00:10')
+    control.error = new RelayPublishError('relay-rejected', 'blocked: no')
+    await run()
+    control.error = undefined
+    set('2027-04-12T08:00:10')
+    await run()
+    assert.match(sent[0] ?? '', /次の 2027-04-19\(月\) 08:00 までに/)
   })
 
   it('送っている間に取り除かれたものは、元に戻さない', async () => {
@@ -104,6 +158,7 @@ function addRepeat(state: BotState): void {
       minute: 0,
       nextAt: at('2027-01-04T08:00:00'),
       content: 'ゴミ出し',
+      endingNotified: false,
     },
   ]
   state.users.set('author', {
@@ -121,12 +176,18 @@ function harness(start: string) {
   let now = new Date(start)
   const state: BotState = { system: createDefaultSystemState(), users: new Map() }
   const sent: string[] = []
+  let saves = 0
   const control: { error?: Error | undefined; whileSending?: () => void } = {}
   return {
     state,
     sent,
     control,
     nextTimes: () => state.system.repeats.map(({ nextAt }) => nextAt),
+    saves: () => saves,
+    talk: () => {
+      const user = state.users.get('author')!
+      user.person = { ...user.person!, lastTalkAt: now.getTime() / 1_000 }
+    },
     set: (time: string) => {
       now = new Date(time)
     },
@@ -136,7 +197,7 @@ function harness(start: string) {
         state,
         clock: { now: () => now, unixTime: () => Math.floor(now.getTime() / 1_000) },
         logger: { info: () => undefined, error: () => undefined },
-        memoryStore: { load: () => state, save: () => undefined },
+        memoryStore: { load: () => state, save: () => void (saves += 1) },
         publisher: {
           reply: async (content) => {
             control.whileSending?.()

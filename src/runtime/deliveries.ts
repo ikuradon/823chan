@@ -1,8 +1,9 @@
 import { addMonths, fromUnixTime } from 'date-fns'
 
 import { toInactiveLine, toInactiveText } from '@/core/plain-text.js'
-import type { BotState, NoteReference } from '@/core/state.js'
+import type { BotState, NoteReference, RepeatingReminder } from '@/core/state.js'
 import { nextOccurrence, SILENT_MONTHS } from '@/features/reminder/repeat.js'
+import { formatReminderTime } from '@/features/reminder/time.js'
 
 /** 時刻が来たお知らせ1つ。 */
 export interface Delivery {
@@ -12,11 +13,42 @@ export interface Delivery {
   /** 送る直前に、まだ残っているかを確かめる。 */
   isPending(): boolean
   /** 送り終えたか、あきらめたときに、stateを進める。保存は呼んだ側で行う。 */
-  finish(now: Date): void
+  finish(now: Date, delivered: boolean): void
+}
+
+/** 次の日時からこの間に確かめたときだけ、お話がなかったとみなす。 */
+const ENDING_WINDOW_MS = 10 * 60 * 1_000
+
+/** 登録した人が、長くbotに話しかけていないか。 */
+function isSilent({ users }: BotState, { eventPubkey }: RepeatingReminder, now: number): boolean {
+  const lastTalkAt = users.get(eventPubkey)?.person?.lastTalkAt ?? 0
+  return addMonths(fromUnixTime(lastTalkAt), SILENT_MONTHS).getTime() <= now
+}
+
+/**
+ * 最後と伝えたくり返しは、次の日時が来てもお話がなければ、送らずに終える。
+ * 伝えたときには終えないので、その間に話しかけられても、伝えた文と食い違わない。
+ * 次の日時にbotが動いていなければ、話しかけられていても分からないので、もう一度伝える。
+ */
+export function endSilentRepeats(state: BotState, now: number): boolean {
+  const { repeats } = state.system
+  const kept = repeats.filter(
+    (repeat) =>
+      !(
+        repeat.endingNotified &&
+        repeat.nextAt <= now &&
+        now - repeat.nextAt < ENDING_WINDOW_MS &&
+        isSilent(state, repeat, now)
+      )
+  )
+  if (kept.length === repeats.length) return false
+  state.system.repeats = kept
+  return true
 }
 
 /** リマインダ、todoの時刻、くり返しのリマインダのうち、時刻が来たものを集める。 */
-export function collectDeliveries({ system, users }: BotState, now: number): Delivery[] {
+export function collectDeliveries(state: BotState, now: number): Delivery[] {
+  const { system } = state
   const reminders = system.reminderList
     .filter(({ remindAt }) => remindAt <= now)
     .map(
@@ -55,23 +87,26 @@ export function collectDeliveries({ system, users }: BotState, now: number): Del
   const repeats = system.repeats
     .filter(({ nextAt }) => nextAt <= now)
     .map((repeat): Delivery => {
-      const lastTalkAt = users.get(repeat.eventPubkey)?.person?.lastTalkAt ?? 0
-      const isLast = addMonths(fromUnixTime(lastTalkAt), SILENT_MONTHS).getTime() <= now
+      const endsNext = isSilent(state, repeat, now)
+      const next = nextOccurrence(repeat, new Date(now))
       return {
         source: repeat,
         at: repeat.nextAt,
         message:
           withBell(toInactiveText(repeat.content)) +
-          (isLast
-            ? `\n${SILENT_MONTHS}か月お話がなかったので、このくり返しはこれで最後にします！続けるときは、もう一度登録してください！`
+          (endsNext
+            ? `\n${SILENT_MONTHS}か月お話がなかったので、このくり返しはこれで最後にします！` +
+              `続けるときは、次の ${formatReminderTime(next)} までに、わたしに何か話しかけてください！`
             : ''),
         isPending: () => system.repeats.includes(repeat),
-        finish: (finishedAt) => {
+        finish: (finishedAt, delivered) => {
           // 止まっていた間の分は、まとめて1回にする
-          const next = { ...repeat, nextAt: nextOccurrence(repeat, finishedAt).getTime() }
-          system.repeats = system.repeats.flatMap((other) =>
-            other !== repeat ? [other] : isLast ? [] : [next]
-          )
+          const following: RepeatingReminder = {
+            ...repeat,
+            nextAt: nextOccurrence(repeat, finishedAt).getTime(),
+            endingNotified: endsNext && delivered,
+          }
+          system.repeats = system.repeats.map((other) => (other === repeat ? following : other))
         },
       }
     })

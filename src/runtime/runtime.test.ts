@@ -199,6 +199,7 @@ describe('eventの受付', () => {
       minute: 0,
       nextAt: 0,
       content: '',
+      endingNotified: false,
     }
     state.system.repeats = [repeat]
     for (const pubkey of ['a', 'b']) {
@@ -207,6 +208,24 @@ describe('eventの受付', () => {
     }
     assert.equal(state.users.get('a')?.person?.lastTalkAt, 1_000)
     assert.equal(state.users.get('b')?.person?.lastTalkAt, 1)
+
+    // 名前だけの呼びかけも、ほかの人への応答の直後で答えないときも数える
+    for (const [content, responseTimer, expected] of [
+      ['やぶみちゃん', 0, 1_000],
+      ['ヤッブミーン！', 0, 1_000],
+      ['やぶみちゃん', 999, 1_000],
+      ['こんにちは', 0, 1],
+    ] as const) {
+      state.users.set('a', { ...createDefaultUserState(), person })
+      state.system.responseTimer = responseTimer
+      await start().name({
+        id: `${content}${responseTimer}`,
+        pubkey: 'a',
+        content,
+        created_at: 1_000,
+      })
+      assert.equal(state.users.get('a')?.person?.lastTalkAt, expected, content)
+    }
   })
 
   it('自分の投稿のcommandには答えない', async () => {
