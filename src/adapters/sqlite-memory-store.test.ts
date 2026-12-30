@@ -101,6 +101,58 @@ describe('SqliteMemoryStore', () => {
     assert.deepEqual([...openStore(file).load().users.keys()], ['info', 'failed', 'counter'])
   })
 
+  it('予定は増えたものと消えたものだけを書き、順番を保つ', () => {
+    const file = join(temporaryDirectory(), 'memory.sqlite')
+    const reminder = (content: string) => ({
+      remindAt: 1,
+      eventId: 'event',
+      eventPubkey: 'author',
+      eventKind: 1,
+      eventTags: [],
+      content,
+    })
+    const store = openStore(file)
+    const state = store.load()
+    const [a, b, c] = [reminder('a'), reminder('b'), reminder('c')]
+    state.system.reminderList = [a, b]
+    store.save(state)
+    const observer = new DatabaseSync(file)
+    const rows = () =>
+      observer
+        .prepare('SELECT id, content FROM reminders ORDER BY id')
+        .all()
+        .map(({ id, content }) => `${String(id)}${String(content)}`)
+    assert.deepEqual(rows(), ['1a', '2b'])
+    state.system.reminderList = [b, c]
+    store.save(state)
+    assert.deepEqual(rows(), ['2b', '3c'])
+
+    // 保存に失敗したら、次の保存で書き直す
+    observer.exec(`CREATE TRIGGER failure BEFORE INSERT ON users
+      BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+    state.users.set('user', { ...createDefaultUserState(), counter: 1 })
+    state.system.reminderList = [c, a]
+    assert.throws(() => store.save(state), /injected failure/)
+    assert.deepEqual(rows(), ['2b', '3c'])
+    observer.exec('DROP TRIGGER failure')
+    store.save(state)
+    assert.deepEqual(rows(), ['3c', '4a'])
+    observer.close()
+    store.close()
+
+    const reopened = openStore(file)
+    const loaded = reopened.load()
+    loaded.system.reminderList = loaded.system.reminderList.slice(1)
+    reopened.save(loaded)
+    reopened.close()
+    assert.deepEqual(
+      openStore(file)
+        .load()
+        .system.reminderList.map(({ content }) => content),
+      ['a']
+    )
+  })
+
   it('答え終えたeventの記録を保存し、読めない記録は空にする', () => {
     const file = join(temporaryDirectory(), 'memory.sqlite')
     const store = openStore(file)

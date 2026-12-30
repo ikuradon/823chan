@@ -72,6 +72,7 @@ interface SystemRow {
 }
 
 interface ReminderRow {
+  id: number
   remind_at: number
   event_id: string
   event_pubkey: string
@@ -98,6 +99,8 @@ interface UserRow {
  */
 export class SqliteMemoryStore implements MemoryStore {
   private database: DatabaseSync | undefined
+  /** 保存してある予定と、その行のid。まだ読み書きしていなければundefined。 */
+  private savedReminders: ReadonlyMap<Reminder, number | bigint> | undefined
 
   constructor(
     private readonly databaseFile: string,
@@ -141,6 +144,7 @@ export class SqliteMemoryStore implements MemoryStore {
   }
 
   close(): void {
+    this.savedReminders = undefined
     this.database?.close()
     this.database = undefined
   }
@@ -250,6 +254,9 @@ export class SqliteMemoryStore implements MemoryStore {
       )
     }
 
+    this.savedReminders = new Map(
+      system.reminderList.map((reminder, index) => [reminder, reminderRows[index]!.id])
+    )
     return { system, users }
   }
 
@@ -258,10 +265,15 @@ export class SqliteMemoryStore implements MemoryStore {
     database.exec('BEGIN IMMEDIATE')
     try {
       writeSystem(database, state)
-      writeReminders(database, state.system.reminderList)
+      const savedReminders = writeReminders(
+        database,
+        state.system.reminderList,
+        this.savedReminders
+      )
       writeUsers(database, state.users)
       extra?.(database)
       database.exec('COMMIT')
+      this.savedReminders = savedReminders
     } catch (error) {
       database.exec('ROLLBACK')
       throw error
@@ -300,22 +312,40 @@ function parseHandledEvents(value: string | undefined): unknown {
   }
 }
 
-function writeReminders(database: DatabaseSync, reminders: Reminder[]): void {
-  database.exec('DELETE FROM reminders')
+/** 増えた予定と消えた予定だけを書く。予定は作ったあと書き換えないので、同じobjectなら同じ内容。 */
+function writeReminders(
+  database: DatabaseSync,
+  reminders: readonly Reminder[],
+  saved: ReadonlyMap<Reminder, number | bigint> | undefined
+): Map<Reminder, number | bigint> {
+  if (saved === undefined) {
+    database.exec('DELETE FROM reminders')
+  } else {
+    const current = new Set(reminders)
+    const remove = database.prepare('DELETE FROM reminders WHERE id = ?')
+    for (const [reminder, id] of saved) {
+      if (!current.has(reminder)) remove.run(id)
+    }
+  }
   const insert = database.prepare(
     `INSERT INTO reminders (remind_at, event_id, event_pubkey, event_kind, event_tags, content)
      VALUES (?, ?, ?, ?, ?, ?)`
   )
+  const result = new Map<Reminder, number | bigint>()
   for (const reminder of reminders) {
-    insert.run(
-      reminder.remindAt,
-      reminder.eventId,
-      reminder.eventPubkey,
-      reminder.eventKind,
-      JSON.stringify(reminder.eventTags),
-      reminder.content
-    )
+    const id =
+      saved?.get(reminder) ??
+      insert.run(
+        reminder.remindAt,
+        reminder.eventId,
+        reminder.eventPubkey,
+        reminder.eventKind,
+        JSON.stringify(reminder.eventTags),
+        reminder.content
+      ).lastInsertRowid
+    result.set(reminder, id)
   }
+  return result
 }
 
 function writeUsers(database: DatabaseSync, users: Map<string, UserState>): void {
