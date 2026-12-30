@@ -1,6 +1,6 @@
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
 import { requestText } from '@/core/note-text.js'
-import type { PersonalDataSource } from '@/core/personal-data.js'
+import { forgetPerson, type PersonalDataSource } from '@/core/personal-data.js'
 import type { Logger } from '@/ports/logger.js'
 
 const SELF = '(?:わたし|私|あたし|ぼく|僕|おれ|俺|自分)'
@@ -76,11 +76,17 @@ export function createPersonalDataCommands({
           return 'handled'
         }
 
-        const undo = sources.flatMap((source) => source.eraseState?.(context) ?? [])
+        let remaining: string[]
         try {
-          context.saveState()
+          remaining = await forgetPerson(
+            sources,
+            { pubkey: context.event.pubkey, system: context.system, user: context.user },
+            {
+              saveState: () => context.saveState(),
+              onExternalError: (error) => logger.error('利用者の記録を消せませんでした', error),
+            }
+          )
         } catch (error) {
-          for (const restore of undo) restore()
           logger.error('利用者の記録を消せませんでした', error)
           await context.reply(
             'うまく消せませんでした…\nまだ何も消えていません。少し待ってから、もう一度送ってください！'
@@ -88,15 +94,6 @@ export function createPersonalDataCommands({
           return 'handled'
         }
 
-        const remaining: string[] = []
-        for (const source of sources) {
-          try {
-            await source.eraseExternal?.(context)
-          } catch (error) {
-            logger.error('利用者の記録を消せませんでした', error)
-            remaining.push(...source.labels)
-          }
-        }
         const erased = labels.filter((label) => !remaining.includes(label))
         await context.reply(
           remaining.length === 0

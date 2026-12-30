@@ -1,4 +1,5 @@
 import type { CommandDefinition } from '@/core/command.js'
+import type { PersonalDataSource } from '@/core/personal-data.js'
 import {
   createAccessCommands,
   createAccessPersonalData,
@@ -30,7 +31,7 @@ import {
   createWeatherCommands,
   type WeatherCommandDependencies,
 } from '@/features/weather/commands.js'
-import type { HolidayCalendar, RelayQuery } from '@/ports/external-services.js'
+import type { HolidayCalendar, KeyValueStore, RelayQuery } from '@/ports/external-services.js'
 import type { Logger } from '@/ports/logger.js'
 
 export interface CommandRegistryDependencies {
@@ -69,16 +70,21 @@ export function createCommandRegistry(
     ...createCalendarCommands(dependencies.holidays),
     ...createPersonalDataCommands({
       logger: dependencies.logger,
-      sources: [
-        basicPersonalData,
-        reminderPersonalData,
-        entryPersonalData,
-        ...(keyValueStore === undefined ? [] : [createAccessPersonalData(keyValueStore)]),
-      ],
+      sources: personalDataSources(keyValueStore),
     }),
   ]
   commands.push(createHelpCommand(() => commands))
   return commands
+}
+
+/** 利用者ごとの記録の全種類。消す順に並べる。 */
+export function personalDataSources(keyValueStore?: KeyValueStore): PersonalDataSource[] {
+  return [
+    basicPersonalData,
+    reminderPersonalData,
+    entryPersonalData,
+    ...(keyValueStore === undefined ? [] : [createAccessPersonalData(keyValueStore)]),
+  ]
 }
 
 function requiredCommand(commands: readonly CommandDefinition[], name: string): CommandDefinition {

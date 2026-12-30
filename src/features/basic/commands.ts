@@ -233,14 +233,17 @@ export const basicPersonalData: PersonalDataSource = {
       : []),
   ],
   // 待ち時間は10分で記録から消えるので、そのままにする
-  eraseState: ({ user }) => {
-    const { counter, loginBonus } = user
-    user.counter = 0
-    delete user.loginBonus
-    return () => {
-      user.counter = counter
-      if (loginBonus !== undefined) user.loginBonus = loginBonus
-    }
+  state: {
+    holders: ({ users }) => users.keys(),
+    erase: ({ user }) => {
+      const { counter, loginBonus } = user
+      user.counter = 0
+      delete user.loginBonus
+      return () => {
+        user.counter = counter
+        if (loginBonus !== undefined) user.loginBonus = loginBonus
+      }
+    },
   },
 }
 

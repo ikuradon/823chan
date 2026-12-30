@@ -327,6 +327,7 @@ describe('わたしのデータ', () => {
           fail()
           for (const key of keys) store.delete(key)
         },
+        keys: async () => [],
         close: async () => undefined,
       }),
     ]

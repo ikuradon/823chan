@@ -117,14 +117,16 @@ function pushKey(pubkey: string, eventKind: number): string {
 }
 
 export function createAccessPersonalData(keyValueStore: KeyValueStore): PersonalDataSource {
+  const keysOf = (pubkey: string) => [
+    passportKey(pubkey),
+    ...PUSH_EVENT_KINDS.map((kind) => pushKey(pubkey, kind)),
+  ]
   return {
     labels: ['通知の設定', '許可証'],
     notice: '許可証も終わるので、国外からは書き込めなくなります…',
     describe: async ({ event: { pubkey } }) => {
       const [passport, ...settings] = await Promise.all(
-        [passportKey(pubkey), ...PUSH_EVENT_KINDS.map((kind) => pushKey(pubkey, kind))].map((key) =>
-          keyValueStore.get(key)
-        )
+        keysOf(pubkey).map((key) => keyValueStore.get(key))
       )
       const count = settings.filter((setting) => setting !== null).length
       return [
@@ -132,11 +134,19 @@ export function createAccessPersonalData(keyValueStore: KeyValueStore): Personal
         ...(passport === null ? [] : ['許可証']),
       ]
     },
-    eraseExternal: ({ event: { pubkey } }) =>
-      keyValueStore.delete([
-        passportKey(pubkey),
-        ...PUSH_EVENT_KINDS.map((kind) => pushKey(pubkey, kind)),
-      ]),
+    external: {
+      holders: async () => {
+        const keys = [
+          ...(await keyValueStore.keys(passportKey(''))),
+          ...(await keyValueStore.keys('push-')),
+        ]
+        return keys.flatMap((key) => {
+          const pubkey = /^(?:passport|push)-([0-9a-f]{64})(?:-|$)/.exec(key)?.[1]
+          return pubkey !== undefined && keysOf(pubkey).includes(key) ? [pubkey] : []
+        })
+      },
+      erase: (pubkey) => keyValueStore.delete(keysOf(pubkey)),
+    },
   }
 }
 

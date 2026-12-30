@@ -128,6 +128,8 @@ export interface KeyValueStore {
   /** `lifetimeMs` を過ぎたら消える。指定がなければ消えない。 */
   set(key: string, value: string | number, lifetimeMs?: number): Promise<void>
   delete(keys: readonly string[]): Promise<void>
+  /** `prefix` で始まるkeyの一覧。 */
+  keys(prefix: string): Promise<string[]>
   close(): Promise<void>
 }
 

@@ -273,13 +273,17 @@ export const reminderPersonalData: PersonalDataSource = {
       ...(repeating === 0 ? [] : [`くり返しのリマインダ ${repeating}件`]),
     ]
   },
-  eraseState: ({ event, system }) => {
-    const { reminderList, repeats } = system
-    system.reminderList = reminderList.filter(({ eventPubkey }) => eventPubkey !== event.pubkey)
-    system.repeats = repeats.filter(({ eventPubkey }) => eventPubkey !== event.pubkey)
-    return () => {
-      system.reminderList = reminderList
-      system.repeats = repeats
-    }
+  state: {
+    holders: ({ system }) =>
+      [...system.reminderList, ...system.repeats].map(({ eventPubkey }) => eventPubkey),
+    erase: ({ pubkey, system }) => {
+      const { reminderList, repeats } = system
+      system.reminderList = reminderList.filter(({ eventPubkey }) => eventPubkey !== pubkey)
+      system.repeats = repeats.filter(({ eventPubkey }) => eventPubkey !== pubkey)
+      return () => {
+        system.reminderList = reminderList
+        system.repeats = repeats
+      }
+    },
   },
 }
