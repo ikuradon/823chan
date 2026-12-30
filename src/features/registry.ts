@@ -2,7 +2,10 @@ import type { CommandDefinition } from '@/core/command.js'
 import { createAccessCommands, type AccessCommandDependencies } from '@/features/access/commands.js'
 import { createBasicCommands, type BasicCommandDependencies } from '@/features/basic/commands.js'
 import { createHelpCommand } from '@/features/basic/help.js'
-import { createCurrencyCommands } from '@/features/currency/commands.js'
+import {
+  createCurrencyCommands,
+  type CurrencyCommandDependencies,
+} from '@/features/currency/commands.js'
 import { createRelayStatsCommands } from '@/features/relay-stats/commands.js'
 import { createReminderCommands } from '@/features/reminder/commands.js'
 import { createSearchCommands, type SearchCommandDependencies } from '@/features/search/commands.js'
@@ -15,6 +18,7 @@ import type { RelayQuery } from '@/ports/external-services.js'
 export interface CommandRegistryDependencies {
   basic: BasicCommandDependencies
   access: AccessCommandDependencies
+  currency: CurrencyCommandDependencies
   search: SearchCommandDependencies
   weather: WeatherCommandDependencies
   relayQuery: RelayQuery
@@ -27,7 +31,7 @@ export function createCommandRegistry(
   const accessCommands = createAccessCommands(dependencies.access)
   const commands: CommandDefinition[] = [
     ...createBasicCommands(dependencies.basic),
-    ...createCurrencyCommands(),
+    ...createCurrencyCommands(dependencies.currency),
     ...createReminderCommands(),
     ...createWeatherCommands(dependencies.weather),
     requiredCommand(searchCommands, 'calculator'),

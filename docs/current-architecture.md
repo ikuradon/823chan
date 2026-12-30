@@ -45,7 +45,7 @@ importしただけではBotの起動、network接続、file writeを行わない
 ### `src/features`
 
 - `basic`: ping、dice、reaction、count、login bonus、time、help、unknown
-- `currency`: 通貨parse、換算、message
+- `currency`: 通貨parse、rateの取得と使い回し、換算、message
 - `reminder`: 登録、一覧、削除
 - `weather`: location、forecast、map、himawari、radarのmessage
 - `search`: calculator command、note検索
@@ -85,7 +85,7 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 
 - `bot.ts`: connect、state load、job／subscription登録、signal wiring
 - `subscriptions.ts`: 名前応答とcommand event処理
-- `jobs.ts`: ranking、state保存、currency、reminder、healthcheck
+- `jobs.ts`: ranking、state保存、reminder、healthcheck
 - `shutdown.ts`: job停止とdrain、保存、relay／Redis closeを一度だけ行う
 
 cron jobはjob名、timezone、`noOverlap: true` を明示して登録し、非同期処理の完了まで次回実行を重複させない。失敗時はjob名とscheduleを含むlogを出力する。
@@ -121,7 +121,7 @@ BotState
   users: Map<pubkey, UserState>
 ```
 
-command処理後は同じ `UserState` をusers mapへ戻す。cron jobは `SystemState` のcurrency、reminder、cacheを更新する。
+command処理後は同じ `UserState` をusers mapへ戻す。cron jobは `SystemState` のreminderを、換算commandはcurrency（聞かれたときに取得し10分間使い回す）を更新する。
 
 ## Command dispatch
 

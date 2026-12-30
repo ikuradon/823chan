@@ -64,6 +64,7 @@ export async function main(): Promise<void> {
       ...(keyValueStore === undefined ? {} : { keyValueStore }),
       adminHex: config.adminHex,
     },
+    currency: { rates: new CoinGeckoCurrencyRateProvider(http) },
     search: {
       calculator: new WorkerCalculator(),
       search: new ArgusNoteSearch(http, config.searchApiUrl, { logger: consoleLogger }),
@@ -82,7 +83,6 @@ export async function main(): Promise<void> {
     commands,
     memoryStore: new SqliteMemoryStore(config.stateDbFile, config.memoryFile),
     relayQuery: relayQuery.beforeOthers(),
-    currencyRates: new CoinGeckoCurrencyRateProvider(http),
     ...(healthcheck === undefined ? {} : { healthcheck }),
     ...(keyValueStore === undefined ? {} : { keyValueStore }),
     clock,

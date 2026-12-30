@@ -10,7 +10,6 @@ import { createDefaultSystemState } from '@/core/state.js'
 import {
   JOB_SCHEDULES,
   registerJobs,
-  runCurrencyUpdate,
   runDailyRanking,
   runHealthcheck,
   runReminderDelivery,
@@ -138,7 +137,6 @@ describe('runtime jobs', () => {
     assert.deepEqual(JOB_SCHEDULES, {
       dailyRanking: '0 0 * * *',
       saveMemory: '*/5 * * * *',
-      updateCurrency: '*/5 * * * *',
       deliverReminders: '*/30 * * * * *',
       healthcheck: '* * * * *',
     })
@@ -154,16 +152,12 @@ describe('runtime jobs', () => {
     const stoppedJobs: string[] = []
     const destroyedJobs: string[] = []
     const errors: Array<{ message: string; details?: unknown }> = []
-    let resolveRates: (rates: { btc2usd: number; btc2jpy: number; usd2jpy: number }) => void = () =>
-      undefined
-    const pendingRates = new Promise<{
-      btc2usd: number
-      btc2jpy: number
-      usd2jpy: number
-    }>((resolve) => {
-      resolveRates = resolve
-    })
-    let getRates = () => pendingRates
+    let finishPing: () => void = () => undefined
+    const startPing = () =>
+      new Promise<{ ok: boolean }>((resolve) => {
+        finishPing = () => resolve({ ok: true })
+      })
+    let ping = startPing
 
     const dependencies = {
       state,
@@ -181,11 +175,8 @@ describe('runtime jobs', () => {
         count: async () => 0,
         metadata: async () => null,
       },
-      currencyRates: {
-        getRates: () => getRates(),
-      },
       healthcheck: {
-        ping: async () => ({ ok: true }),
+        ping: () => ping(),
       },
       relay: {
         getStatus: () => relayStatus(),
@@ -229,14 +220,6 @@ describe('runtime jobs', () => {
           },
         },
         {
-          expression: '*/5 * * * *',
-          options: {
-            timezone: 'Asia/Tokyo',
-            name: 'updateCurrency',
-            noOverlap: true,
-          },
-        },
-        {
           expression: '*/30 * * * * *',
           options: {
             timezone: 'Asia/Tokyo',
@@ -255,51 +238,37 @@ describe('runtime jobs', () => {
       ]
     )
 
-    const currencyJob = registrations.find(({ options }) => options?.name === 'updateCurrency')
-    assert.ok(currencyJob)
+    const healthcheckJob = registrations.find(({ options }) => options?.name === 'healthcheck')
+    assert.ok(healthcheckJob)
     let completed = false
-    const execution = Promise.resolve(currencyJob.task(taskContext())).then(() => {
+    const execution = Promise.resolve(healthcheckJob.task(taskContext())).then(() => {
       completed = true
     })
     await Promise.resolve()
 
     assert.equal(completed, false)
 
-    resolveRates({ btc2usd: 1, btc2jpy: 2, usd2jpy: 3 })
+    finishPing()
     await execution
 
     assert.equal(completed, true)
-    assert.deepEqual(state.system.currencyData, {
-      updateAt: 2,
-      btc2usd: 1,
-      btc2jpy: 2,
-      usd2jpy: 3,
-    })
 
-    const jobError = new Error('currency failed')
-    getRates = () => Promise.reject(jobError)
-    await currencyJob.task(taskContext())
+    const jobError = new Error('healthcheck failed')
+    ping = () => Promise.reject(jobError)
+    await healthcheckJob.task(taskContext())
 
     assert.deepEqual(errors, [
       {
-        message: 'cron job (updateCurrency) に失敗しました',
+        message: 'cron job (healthcheck) に失敗しました',
         details: {
-          expression: '*/5 * * * *',
+          expression: '* * * * *',
           error: jobError,
         },
       },
     ])
 
-    let resolveDrainingRates: typeof resolveRates = () => undefined
-    const drainingRates = new Promise<{
-      btc2usd: number
-      btc2jpy: number
-      usd2jpy: number
-    }>((resolve) => {
-      resolveDrainingRates = resolve
-    })
-    getRates = () => drainingRates
-    const runningJob = Promise.resolve(currencyJob.task(taskContext()))
+    ping = startPing
+    const runningJob = Promise.resolve(healthcheckJob.task(taskContext()))
     let stopCompleted = false
     const stopping = jobs.stop(1_000).then((result) => {
       stopCompleted = true
@@ -307,17 +276,11 @@ describe('runtime jobs', () => {
     })
     await Promise.resolve()
 
-    assert.deepEqual(stoppedJobs, [
-      'dailyRanking',
-      'saveMemory',
-      'updateCurrency',
-      'deliverReminders',
-      'healthcheck',
-    ])
+    assert.deepEqual(stoppedJobs, ['dailyRanking', 'saveMemory', 'deliverReminders', 'healthcheck'])
     assert.equal(stopCompleted, false)
     assert.deepEqual(destroyedJobs, [])
 
-    resolveDrainingRates({ btc2usd: 4, btc2jpy: 5, usd2jpy: 6 })
+    finishPing()
     await runningJob
     assert.deepEqual(await stopping, { timedOutJobNames: [] })
     assert.deepEqual(destroyedJobs, stoppedJobs)
@@ -329,44 +292,16 @@ describe('runtime jobs', () => {
         return scheduledTask(options?.name ?? expression, [], [])
       },
     })
-    let resolveTimedOutRates: typeof resolveRates = () => undefined
-    const timedOutRates = new Promise<{
-      btc2usd: number
-      btc2jpy: number
-      usd2jpy: number
-    }>((resolve) => {
-      resolveTimedOutRates = resolve
-    })
-    getRates = () => timedOutRates
-    const timedOutCurrencyJob = timeoutRegistrations.find(
-      ({ options }) => options?.name === 'updateCurrency'
-    )
-    assert.ok(timedOutCurrencyJob)
-    const timedOutExecution = Promise.resolve(timedOutCurrencyJob.task(taskContext()))
+    const timedOutJob = timeoutRegistrations.find(({ options }) => options?.name === 'healthcheck')
+    assert.ok(timedOutJob)
+    const timedOutExecution = Promise.resolve(timedOutJob.task(taskContext()))
 
     assert.deepEqual(await timeoutJobs.stop(0), {
-      timedOutJobNames: ['updateCurrency'],
+      timedOutJobNames: ['healthcheck'],
     })
 
-    resolveTimedOutRates({ btc2usd: 7, btc2jpy: 8, usd2jpy: 9 })
+    finishPing()
     await timedOutExecution
-  })
-
-  it('currency rateを同一時刻で更新する', async () => {
-    const state = { system: createDefaultSystemState(), users: new Map() }
-    await runCurrencyUpdate({
-      state,
-      clock: { now: () => new Date(2_000_000), unixTime: () => 2_000 },
-      currencyRates: {
-        getRates: async () => ({ btc2usd: 1, btc2jpy: 2, usd2jpy: 3 }),
-      },
-    })
-    assert.deepEqual(state.system.currencyData, {
-      updateAt: 2_000,
-      btc2usd: 1,
-      btc2jpy: 2,
-      usd2jpy: 3,
-    })
   })
 
   it('relay未接続中はhealthcheckを送信しない', async () => {
@@ -886,9 +821,6 @@ describe('shutdown', () => {
           count: async () => 0,
           metadata: async () => null,
         },
-        currencyRates: {
-          getRates: async () => ({ btc2usd: 0, btc2jpy: 0, usd2jpy: 0 }),
-        },
         keyValueStore: {
           set: async () => undefined,
           close: async () => {
@@ -958,9 +890,6 @@ describe('shutdown', () => {
         scan: async () => [],
         count: async () => 0,
         metadata: async () => null,
-      },
-      currencyRates: {
-        getRates: async () => ({ btc2usd: 0, btc2jpy: 0, usd2jpy: 0 }),
       },
       clock: {
         now: () => new Date('2026-07-25T00:00:00+09:00'),

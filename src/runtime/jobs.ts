@@ -6,7 +6,7 @@ import type { Event } from 'nostr-tools/core'
 import type { Clock } from '@/core/clock.js'
 import type { BotState } from '@/core/state.js'
 import { countUserEvents, generateRanking } from '@/features/relay-stats/commands.js'
-import type { CurrencyRateProvider, Healthcheck, RelayQuery } from '@/ports/external-services.js'
+import type { Healthcheck, RelayQuery } from '@/ports/external-services.js'
 import type { Logger } from '@/ports/logger.js'
 import type { MemoryStore } from '@/ports/memory-store.js'
 import type { Publisher } from '@/ports/publisher.js'
@@ -15,7 +15,6 @@ import type { RelayClient } from '@/ports/relay-client.js'
 export const JOB_SCHEDULES = {
   dailyRanking: '0 0 * * *',
   saveMemory: '*/5 * * * *',
-  updateCurrency: '*/5 * * * *',
   deliverReminders: '*/30 * * * * *',
   healthcheck: '* * * * *',
 } as const
@@ -27,7 +26,6 @@ export interface JobDependencies {
   memoryStore: MemoryStore
   publisher: Publisher
   relayQuery: RelayQuery
-  currencyRates: CurrencyRateProvider
   healthcheck?: Healthcheck
   relay: Pick<RelayClient, 'getStatus'>
   clock: Clock
@@ -72,13 +70,6 @@ export function registerJobs(
       () => {
         dependencies.memoryStore.save(dependencies.state)
       },
-      dependencies,
-      scheduler,
-      inFlightJobs
-    ),
-    schedule(
-      'updateCurrency',
-      () => runCurrencyUpdate(dependencies),
       dependencies,
       scheduler,
       inFlightJobs
@@ -141,16 +132,6 @@ export async function runDailyRanking(
         'yyyy-MM-dd HH:mm'
       )} → ${format(until, 'yyyy-MM-dd HH:mm')}\n\n${ranking}`
     )
-  }
-}
-
-export async function runCurrencyUpdate(
-  dependencies: Pick<JobDependencies, 'clock' | 'currencyRates' | 'state'>
-): Promise<void> {
-  const rates = await dependencies.currencyRates.getRates()
-  dependencies.state.system.currencyData = {
-    ...rates,
-    updateAt: dependencies.clock.unixTime(),
   }
 }
 

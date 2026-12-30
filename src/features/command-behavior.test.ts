@@ -16,6 +16,7 @@ const commands = createCommandRegistry({
     reactions: { randomEmoji: () => '⭐' },
   },
   access: { adminHex: 'admin' },
+  currency: { rates: { getRates: async () => ({ btc2usd: 100, btc2jpy: 15_000 }) } },
   search: {
     calculator: { calculate: async () => '2' },
     search: { search: async () => ({ status: 'found', noteIds: ['00'.repeat(32)] }) },

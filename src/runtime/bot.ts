@@ -1,12 +1,7 @@
 import type { Clock } from '@/core/clock.js'
 import type { CommandDefinition } from '@/core/command.js'
 import type { RandomSource } from '@/core/random.js'
-import type {
-  CurrencyRateProvider,
-  Healthcheck,
-  KeyValueStore,
-  RelayQuery,
-} from '@/ports/external-services.js'
+import type { Healthcheck, KeyValueStore, RelayQuery } from '@/ports/external-services.js'
 import type { Logger } from '@/ports/logger.js'
 import type { MemoryStore } from '@/ports/memory-store.js'
 import type { Publisher } from '@/ports/publisher.js'
@@ -27,7 +22,6 @@ export interface BotDependencies {
   commands: readonly CommandDefinition[]
   memoryStore: MemoryStore
   relayQuery: RelayQuery
-  currencyRates: CurrencyRateProvider
   healthcheck?: Healthcheck
   keyValueStore?: KeyValueStore
   clock: Clock
@@ -100,7 +94,6 @@ export async function startBot(dependencies: BotDependencies): Promise<void> {
       memoryStore: dependencies.memoryStore,
       publisher: dependencies.publisher,
       relayQuery: dependencies.relayQuery,
-      currencyRates: dependencies.currencyRates,
       relay: dependencies.relay,
       ...(dependencies.healthcheck === undefined ? {} : { healthcheck: dependencies.healthcheck }),
       clock: dependencies.clock,

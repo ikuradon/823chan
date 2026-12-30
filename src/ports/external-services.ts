@@ -26,7 +26,6 @@ export interface BlockHeightProvider {
 export interface CurrencyRates {
   btc2usd: number
   btc2jpy: number
-  usd2jpy: number
 }
 
 export interface CurrencyRateProvider {
