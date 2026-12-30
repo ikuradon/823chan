@@ -13,6 +13,7 @@ import type {
 } from '@/adapters/nostr-relay.js'
 import type { Logger } from '@/ports/logger.js'
 import type {
+  PublishOptions,
   RelayConnectionState,
   RelayStatus,
   RelaySubscription,
@@ -121,8 +122,8 @@ export class RelayConnectionSupervisor {
     }
   }
 
-  publish(event: Event): Promise<string> {
-    return this.publishQueue.publish(event)
+  publish(event: Event, options?: PublishOptions): Promise<string> {
+    return this.publishQueue.publish(event, options)
   }
 
   subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): RelaySubscription {

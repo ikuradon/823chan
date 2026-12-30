@@ -130,7 +130,9 @@ export async function runDailyRanking(
       `${label}(kind: ${kind})ランキングです！\n集計期間：${format(
         yesterday,
         'yyyy-MM-dd HH:mm'
-      )} → ${format(until, 'yyyy-MM-dd HH:mm')}\n\n${ranking}`
+      )} → ${format(until, 'yyyy-MM-dd HH:mm')}\n\n${ranking}`,
+      null,
+      { priority: true }
     )
   }
 }
@@ -156,7 +158,7 @@ export async function runReminderDelivery(
       }
       const message = reminder.content.length === 0 ? '((🔔))' : `((🔔)) ${reminder.content}`
       try {
-        await dependencies.publisher.reply(message, target)
+        await dependencies.publisher.reply(message, target, { priority: true })
         return { delivered: true, reminder } as const
       } catch (error) {
         dependencies.logger.error('reminderの配信に失敗しました', {

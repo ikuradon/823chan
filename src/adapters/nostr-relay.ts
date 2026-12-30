@@ -6,6 +6,7 @@ import WebSocket from 'ws'
 import { RelayConnectionSupervisor } from '@/adapters/relay-connection-supervisor.js'
 import type { Logger } from '@/ports/logger.js'
 import type {
+  PublishOptions,
   RelayClient,
   RelayStatus,
   RelaySubscription,
@@ -79,8 +80,8 @@ export class NostrRelayClient implements RelayClient {
     return this.supervisor.getStatus()
   }
 
-  publish(event: Event): Promise<string> {
-    return this.supervisor.publish(event)
+  publish(event: Event, options?: PublishOptions): Promise<string> {
+    return this.supervisor.publish(event, options)
   }
 
   subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): RelaySubscription {

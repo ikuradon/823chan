@@ -232,6 +232,88 @@ describe('NostrRelayClient', () => {
     }
   })
 
+  it('1つのeventに応答がなくても、接続を保ったままほかのeventを送る', async () => {
+    const transports: FakeRelayTransport[] = []
+    const relay = new NostrRelayClient('wss://relay.example', {
+      transportFactory: () => {
+        const transport = new FakeRelayTransport()
+        transport.publishImplementation = async ({ id }) => {
+          if (id === 'silent') throw new Error('publish timed out')
+          return 'ok'
+        }
+        transports.push(transport)
+        return transport
+      },
+      reconnectBackoffMs: [1],
+      random: () => 0.5,
+    })
+    await relay.connect()
+
+    const silent = expectPublishError(
+      relay.publish({ ...event, id: 'silent' }),
+      'queue-expired',
+      true
+    )
+    const others = ['a', 'b'].map((id) => relay.publish({ ...event, id }))
+    assert.deepEqual(await Promise.all(others), ['ok', 'ok'])
+    assert.equal(transports.length, 1)
+
+    const error = await silent
+    assert.equal((error.cause as Error).message, 'publish timed out')
+    const attempts = transports.flatMap(({ publishedEvents }) =>
+      publishedEvents.map(({ id }) => id)
+    )
+    assert.deepEqual(attempts, ['silent', 'a', 'b', 'silent', 'silent'])
+    assert.equal(await relay.publish({ ...event, id: 'next' }), 'ok')
+    relay.close()
+  })
+
+  it('続けて応答がなければ、つなぎ直してから送る', async () => {
+    const transports: FakeRelayTransport[] = []
+    const relay = new NostrRelayClient('wss://relay.example', {
+      transportFactory: () => {
+        const transport = new FakeRelayTransport()
+        if (transports.length === 0) {
+          transport.publishImplementation = async () => {
+            throw new Error('publish timed out')
+          }
+        }
+        transports.push(transport)
+        return transport
+      },
+      reconnectBackoffMs: [1],
+      random: () => 0.5,
+    })
+    await relay.connect()
+
+    const published = ['a', 'b', 'c'].map((id) => relay.publish({ ...event, id }))
+    assert.deepEqual(await Promise.all(published), ['ok', 'ok', 'ok'])
+    assert.equal(transports.length, 2)
+    assert.equal(transports[0]?.publishedEvents.length, 2)
+    relay.close()
+  })
+
+  it('優先のeventは、待ちが上限でも受け付けて先に送る', async () => {
+    const transport = new FakeRelayTransport()
+    const relay = new NostrRelayClient('wss://relay.example', {
+      transportFactory: () => transport,
+      publishQueueLimit: 2,
+    })
+    const publish = (id: string, priority: boolean) => relay.publish({ ...event, id }, { priority })
+    const accepted = [publish('a', false), publish('b', false)]
+    await expectPublishError(publish('c', false), 'queue-full', true)
+    accepted.push(publish('first', true), publish('second', true))
+    await expectPublishError(publish('third', true), 'queue-full', true)
+
+    await relay.connect()
+    await Promise.all(accepted)
+    assert.deepEqual(
+      transport.publishedEvents.map(({ id }) => id),
+      ['first', 'second', 'a', 'b']
+    )
+    relay.close()
+  })
+
   it('明示的なpublish拒否をretryしない', async () => {
     const transport = new FakeRelayTransport()
     const rejection = new Error('blocked: policy')
@@ -372,13 +454,13 @@ async function flushPromises(): Promise<void> {
 }
 
 async function waitFor(condition: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (condition()) {
-      return
+  const deadline = Date.now() + 2_000
+  while (!condition()) {
+    if (Date.now() >= deadline) {
+      throw new Error('condition was not met')
     }
-    await flushPromises()
+    await new Promise<void>((resolve) => setTimeout(resolve, 1))
   }
-  throw new Error('condition was not met')
 }
 
 async function expectPublishError(
