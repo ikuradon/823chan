@@ -3,7 +3,6 @@ import { hexToBytes } from '@noble/hashes/utils.js'
 import * as Sentry from '@sentry/node'
 import { getPublicKey } from 'nostr-tools/pure'
 
-import { ExpressionCalculator } from '@/adapters/expression-calculator.js'
 import { MempoolBlockHeightProvider } from '@/adapters/http/block-height.js'
 import { ArgusNoteSearch } from '@/adapters/http/argus-search.js'
 import { createHttpClient } from '@/adapters/http/client.js'
@@ -18,6 +17,7 @@ import { EmojiReactionProvider } from '@/adapters/reactions.js'
 import { RedisKeyValueStore } from '@/adapters/redis.js'
 import { SqliteMemoryStore } from '@/adapters/sqlite-memory-store.js'
 import { StrfryRelayQuery } from '@/adapters/strfry.js'
+import { WorkerCalculator } from '@/adapters/worker-calculator.js'
 import { configWarnings, loadConfig } from '@/config/environment.js'
 import { SystemClock } from '@/core/clock.js'
 import { systemRandom } from '@/core/random.js'
@@ -65,7 +65,7 @@ export async function main(): Promise<void> {
       adminHex: config.adminHex,
     },
     search: {
-      calculator: new ExpressionCalculator(),
+      calculator: new WorkerCalculator(),
       search: new ArgusNoteSearch(http, config.searchApiUrl, { logger: consoleLogger }),
     },
     weather: {

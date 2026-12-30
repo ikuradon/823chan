@@ -1,6 +1,14 @@
 import type { Event } from 'nostr-tools/core'
 import type { Filter } from 'nostr-tools/filter'
 
+/** 混み合っていて、今は引き受けられない。 */
+export class ServiceBusyError extends Error {
+  constructor(message = '混み合っているため受け付けられません') {
+    super(message)
+    this.name = 'ServiceBusyError'
+  }
+}
+
 export interface Calculator {
   calculate(input: string): Promise<string>
 }

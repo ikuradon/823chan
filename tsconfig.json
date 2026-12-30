@@ -13,6 +13,7 @@
     "allowJs": false,
     "noEmit": true,
     "isolatedModules": true,
+    "rewriteRelativeImportExtensions": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "strict": true,
