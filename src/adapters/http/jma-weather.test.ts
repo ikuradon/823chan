@@ -349,6 +349,63 @@ describe('JmaWeatherProvider forecast', () => {
     assert.deepEqual(await row('2026-12-26T05:00:00+09:00', '300', '雨'), weekly)
   })
 
+  /** 1行目と、週間予報の後の行。 */
+  async function namesAt(time: string, name: string, documents = wide.documents) {
+    const { answer, state } = setup({ documents })
+    state.now = Date.parse(time)
+    const lines = (await answer(name))?.split('\n') ?? []
+    const last = lines.findLastIndex((line) => /^\d{4}-/.test(line))
+    return [
+      lines[0]?.replace(/の天気です！ \(気象庁情報\)$/, ''),
+      lines[last + 1]?.startsWith('---') ? undefined : lines[last + 1],
+    ]
+  }
+
+  it('週間予報の区域が聞かれた場所と違えば、週間予報の後に区域を示す', async () => {
+    const cases = {
+      北海道帯広市: '週間予報は釧路・根室・十勝地方、気温は釧路の予想です',
+      北海道釧路市: '週間予報は釧路・根室・十勝地方の予報です',
+      岩手県宮古市: '週間予報は沿岸の予報です',
+      // 地名から県が分からなければ県名を付ける
+      宮古駅: '週間予報は岩手県沿岸の予報です',
+      大分県佐伯市: '週間予報は大分県、気温は大分の予想です',
+    }
+    // 5時から11時も、週間予報の部分は前日17時のまま
+    for (const time of ['2026-12-30T17:30:00+09:00', '2026-12-31T06:00:00+09:00']) {
+      for (const [name, expected] of Object.entries(cases)) {
+        assert.deepEqual(await namesAt(time, name), [name, expected], `${time} ${name}`)
+      }
+    }
+    assert.equal(
+      (await rowsAt('2026-12-30T17:30:00+09:00', '宮古駅', '2027-01-01'))[1],
+      '週間予報: 岩手県沿岸の降水確率 60% / 宮古の気温 -5/7'
+    )
+  })
+
+  it('都道府県を聞かれたら、予報が一部のものであるときだけ区域を添える', async () => {
+    const time = '2026-12-30T17:30:00+09:00'
+    assert.deepEqual(await namesAt(time, '北海道'), [
+      '北海道（石狩地方）',
+      '週間予報は石狩・空知・後志地方の予報です',
+    ])
+    assert.deepEqual(await namesAt(time, '奈良県'), [
+      '奈良県（北部）',
+      '週間予報は奈良県の予報です',
+    ])
+    assert.deepEqual(await namesAt(time, '岩手県'), ['岩手県（内陸）', undefined])
+    assert.deepEqual(await namesAt(time, '大阪府'), ['大阪府', undefined])
+    const prefecture = async (title: string, base: string) => {
+      const place = fixture.places[base] ?? assert.fail()
+      fixture.places[title] = { ...place, title }
+      const { weather } = setup()
+      const report = await weather.getForecast(title)
+      delete fixture.places[title]
+      return report?.locationTitle
+    }
+    assert.equal(await prefecture('東京都', '東京都千代田区'), '東京都（東京地方）')
+    assert.equal(await prefecture('沖縄県', '沖縄県那覇市'), '沖縄県（本島中南部）')
+  })
+
   it('季節によって週間予報の区域が県全体にまとまれば、一次細分区域の天気を残す', async () => {
     const file = 'forecast/data/forecast/040000.json'
     const documents = structuredClone(fixture.documents[file]) as [

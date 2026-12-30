@@ -162,6 +162,7 @@ describe('command behavior', () => {
             })),
             shortForecastPoint: '弘前',
             longForecastPoint: place === '青森' ? '弘前' : '青森',
+            longForecastArea: place === '帯広' ? '釧路・根室・十勝地方' : null,
             overview: '概況',
           }
         },
@@ -245,6 +246,12 @@ describe('command behavior', () => {
     ]
     for (const [content, expected] of cases) assert.equal(await ask(content), expected, content)
     assert.deepEqual([...new Set(places)], ['黒石'])
+
+    // 5時から11時は「明後日」も週間予報だけになる
+    assert.equal(
+      await ask('明後日の帯広の天気'),
+      '帯広の天気です！ (気象庁情報)\n2026-07-27 (-) 20/30 10% 晴\n週間予報は釧路・根室・十勝地方、気温は青森の予想です'
+    )
 
     // 前半と後半が同じ地点でも、後半の1日だけなら地点名を添える
     assert.match(await ask('明後日の青森の天気'), /気温は弘前の予想です$/)

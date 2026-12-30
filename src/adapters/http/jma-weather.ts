@@ -72,6 +72,7 @@ interface AreaTables {
   class20s: Record<string, unknown>
   class15s: Record<string, unknown>
   class10s: Record<string, unknown>
+  offices: Record<string, unknown>
 }
 
 /** timeSeriesの1要素。areaは並び順ではなくcodeで引く。 */
@@ -144,7 +145,11 @@ export class JmaWeatherProvider implements WeatherProvider {
     const weekPoint = stringOf(weekPointRows.find((row) => row.week === weekArea)?.amedas)
     const longForecasts = buildLongForecasts(weekly, weekArea ?? '', weekPoint ?? '')
     const shortForecasts = buildShortForecasts(short, area.class10, point ?? '')
-    const weekAreaName = findSeries(weekly, 'reliabilities')?.names.get(weekArea ?? '') ?? ''
+    const weekAreaName = fullAreaName(
+      findSeries(weekly, 'reliabilities')?.names.get(weekArea ?? '') ?? '',
+      nameOf(areas.offices, area.office),
+      place.title
+    )
     const weekPointName = findSeries(weekly, 'tempsMin')?.names.get(weekPoint ?? '') ?? ''
     // 府県天気予報の3日目は天気だけで、週間予報には気温と降水確率もある。
     // 区域が同じで天気も同じか週間予報の方が新しければ週間予報の行にし、
@@ -187,7 +192,7 @@ export class JmaWeatherProvider implements WeatherProvider {
         : (series?.names.get(code) ?? null)
     }
     return {
-      locationTitle: place.title,
+      locationTitle: forecastTitle(place.title, areas, area.class10),
       shortForecasts: shownShort.filter(({ date }) => dayOf(date) >= today),
       longForecasts: longForecasts.filter(
         ({ date }) =>
@@ -195,6 +200,7 @@ export class JmaWeatherProvider implements WeatherProvider {
       ),
       shortForecastPoint: pointName(temperatures, point),
       longForecastPoint: pointName(findSeries(weekly, 'tempsMin'), weekPoint),
+      longForecastArea: weekArea === area.class10 || weekAreaName === '' ? null : weekAreaName,
       overview,
     }
   }
@@ -358,6 +364,25 @@ function resolveForecastArea(
   return { class20: code, class10, office: parentOf(class10s, class10) }
 }
 
+/** 都道府県を聞かれても予報は1つの一次細分区域のものなので、全域でなければその名前を添える。 */
+function forecastTitle(title: string, { class10s }: AreaTables, class10: string): string {
+  if (!PREFECTURE.test(title)) return title
+  // codeの先頭2桁は都道府県
+  const parts = Object.keys(class10s).filter((code) => code.startsWith(class10.slice(0, 2)))
+  return parts.length > 1 ? `${title}（${nameOf(class10s, class10)}）` : title
+}
+
+/** 「沿岸」「南部」だけではどこか分からないので、地名から府県が分からなければ府県名を付ける。 */
+function fullAreaName(name: string, prefecture: string, title: string): string {
+  return name === '' || /[都道府県）]$|地方|諸島/.test(name) || title.includes(prefecture)
+    ? name
+    : `${prefecture}${name}`
+}
+
+function nameOf(table: Record<string, unknown>, code: string): string {
+  return stringOf(expectRecord(table[code], `area ${code}`).name) ?? ''
+}
+
 /** 分割された部分や政令市の区を、同じ市町村とみなすための名前かcode。 */
 function municipalityOf({ class20s }: AreaTables, class20: string): string {
   const row = class20s[class20]
@@ -501,6 +526,7 @@ function parseAreaTables(value: unknown): AreaTables {
     class20s: expectFilledRecord(root.class20s, 'class20s'),
     class15s: expectFilledRecord(root.class15s, 'class15s'),
     class10s: expectFilledRecord(root.class10s, 'class10s'),
+    offices: expectFilledRecord(root.offices, 'offices'),
   }
 }
 

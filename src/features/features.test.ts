@@ -135,6 +135,7 @@ describe('feature pure functions', () => {
       longForecasts: [],
       shortForecastPoint: '弘前',
       longForecastPoint: '青森',
+      longForecastArea: '津軽・下北',
       overview: null,
     }
     const supplemented = [
@@ -176,6 +177,7 @@ describe('feature pure functions', () => {
       ],
       shortForecastPoint: null,
       longForecastPoint: null,
+      longForecastArea: null,
       overview: '概況です',
     })
 

@@ -152,7 +152,13 @@ export function formatForecast(report: ForecastReport): string {
       }/${forecast.maximumTemperature} ${forecast.precipitationProbability}% ${weather}`
     )
   }
-  if (
+  if (report.longForecastArea !== null && report.longForecasts.length > 0) {
+    lines.push(
+      report.longForecastPoint === null
+        ? `週間予報は${report.longForecastArea}の予報です`
+        : `週間予報は${report.longForecastArea}、気温は${report.longForecastPoint}の予想です`
+    )
+  } else if (
     report.longForecastPoint !== null &&
     report.longForecasts.length > 0 &&
     (report.longForecastPoint !== report.shortForecastPoint || report.shortForecasts.length === 0)
