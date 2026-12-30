@@ -88,7 +88,8 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 ### `src/runtime`
 
 - `bot.ts`: connect、state load、job／subscription登録、signal wiring
-- `subscriptions.ts`: 名前応答、command event、削除の依頼（kind 5）の処理
+- `subscriptions.ts`: 名前応答とcommand eventの処理
+- `reminder-deletions.ts`: 元のnoteの削除（kind 5）によるreminderの取り除きと、削除の履歴の読み直し
 - `handled-events.ts`: 受け付ける日時の範囲と、答え終えた先の日時のeventの記録
 - `jobs.ts`: ranking、state保存、reminder、healthcheck
 - `shutdown.ts`: job停止とdrain、保存、relay／Redis closeを一度だけ行う
@@ -105,7 +106,7 @@ shutdownは新規jobを停止し、実行中のevent handlerとjobを共通の�
 
 - 初回接続と再接続は指数backoffとfull jitterを使い、成功するまで継続する
 - shutdownはbackoff timer、subscription、接続待機、publish待機を終了する
-- subscriptionは再接続時に直近60秒を上限として5秒overlapし、event IDをTTL付きでdedupeする
+- subscriptionは再接続時に直近60秒を上限として5秒overlapし（削除の履歴を除く）、event IDをTTL付きでdedupeする
 - 切断中publishはmemory上の上限100件、TTL 60秒のqueueで保持する。リマインダとrankingは先に送り、上限も別に100件数える
 - transport errorとtimeoutだけ同じ署名済みeventをretryし、relayの明示的な拒否はcallerへ返す
 - 接続は生きていて1つのeventにだけ応答がないときは、そのeventを後ろへ回し、3回であきらめる。続けて2つのeventに応答がなければつなぎ直す
@@ -115,7 +116,7 @@ shutdownは新規jobを停止し、実行中のevent handlerとjobを共通の�
 
 subscriptionのEOSEは再接続ごとに発生し得るため、利用者向けの「準備完了」投稿はruntime側で初回の一度だけに制限する。
 
-reminder配信はreminder単位で成功／失敗を記録し、成功分だけstateから除去して即時保存する。失敗分はstateへ残し、次回jobでretryする。50件ずつ送り、まだ試していないものを先にする。relayが断ったものと、起動してから1日送れなかったものは取り除く。元のnoteを本人が削除したreminderも取り除く。
+reminder配信はreminder単位で成功／失敗を記録し、成功分だけstateから除去して即時保存する。失敗分はstateへ残し、次回jobでretryする。50件ずつ送り、まだ試していないものを先にする。relayが断ったものと、起動してから1日送れなかったものは取り除く。元のnoteを本人が削除したreminderも取り除く。接続するたびに、そのとき残っているreminderについて削除の履歴を期間を限らずに読み、読み終える（EOSE）まで配信を待つ。読み終えた購読は次の接続まで開いておく。relayが応答しないときは接続から30秒で配信を始める。配信の途中で切断し、publishのqueueに残っていたreminderは、この確認を待たずに再接続後すぐ送る。
 
 ## State ownership
 
@@ -127,7 +128,7 @@ BotState
   users: Map<pubkey, UserState>
 ```
 
-command処理の前に `UserState` をusers mapへ入れ、続けて来たeventでも同じものを使う。答え終えた先の日時のeventは `meta` tableにJSONで保存するので、schema versionは変わらない。cron jobは `SystemState` のreminderを、換算commandはcurrency（聞かれたときに取得し10分間使い回す）を更新する。
+command処理の前に `UserState` をusers mapへ入れ、続けて来たeventでも同じものを使う。答え終えた先の日時のeventは `meta` tableにJSONで保存し、日時が先のものは答える前に保存する。schema versionは変わらない。cron jobは `SystemState` のreminderを、換算commandはcurrency（聞かれたときに取得し10分間使い回す）を更新する。
 
 ## Command dispatch
 

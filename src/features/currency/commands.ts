@@ -2,12 +2,14 @@ import { format, fromUnixTime } from 'date-fns'
 
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
 import type { CurrencyRateProvider } from '@/ports/external-services.js'
+import type { Logger } from '@/ports/logger.js'
 import { type ConversionRates, createRateSource, type RateSource } from './rates.js'
 
 type Currency = 'sat' | 'btc' | 'jpy' | 'usd'
 
 export interface CurrencyCommandDependencies {
   rates: CurrencyRateProvider
+  logger: Logger
 }
 
 const NOT_UNDERSTOOD = 'わかりませんでした…'
@@ -16,7 +18,7 @@ const RATES_UNAVAILABLE = '取得に失敗しました…'
 export function createCurrencyCommands(
   dependencies: CurrencyCommandDependencies
 ): CommandDefinition[] {
-  const rateSource = createRateSource(dependencies.rates)
+  const rateSource = createRateSource(dependencies.rates, dependencies.logger)
   return [
     defineCommand({
       name: 'fiat-conversion',

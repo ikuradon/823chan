@@ -5,19 +5,21 @@ import type { Clock } from '@/core/clock.js'
 import type { CommandContext, CommandDefinition } from '@/core/command.js'
 import { dispatchCommands } from '@/core/dispatcher.js'
 import type { RandomSource } from '@/core/random.js'
-import { type BotState, createDefaultUserState, type Reminder } from '@/core/state.js'
+import { type BotState, createDefaultUserState } from '@/core/state.js'
 import { handleUnknownCommand } from '@/features/basic/help.js'
 import { ReplySafety } from '@/nostr/reply-safety.js'
 import type { Logger } from '@/ports/logger.js'
 import type { Publisher } from '@/ports/publisher.js'
 import type { RelayClient, RelaySubscription } from '@/ports/relay-client.js'
 import { claimEvent, isAnswerableTime, isHandled } from '@/runtime/handled-events.js'
+import type { ReminderDeletions } from '@/runtime/reminder-deletions.js'
 
 export interface SubscriptionDependencies {
   relay: RelayClient
   publisher: Publisher
   commands: readonly CommandDefinition[]
   state: BotState
+  reminderDeletions: Pick<ReminderDeletions, 'subscribe'>
   clock: Clock
   random: RandomSource
   logger: Logger
@@ -29,7 +31,6 @@ export interface SubscriptionDependencies {
 
 export const SUBSCRIPTION_EVENT_KINDS = [1, 42] as const
 export const DEFAULT_SUBSCRIPTION_DRAIN_TIMEOUT_MS = 10_000
-const DELETION_IDS_PER_SUBSCRIPTION = 500
 
 export interface SubscriptionDrainResult {
   /** timeoutまでに終わらなかったhandlerの数 */
@@ -44,25 +45,13 @@ export interface RegisteredSubscriptions {
 export interface SubscriptionFilters {
   nameResponses: readonly Filter[]
   commands: readonly Filter[]
-  /** 削除の依頼（kind 5）。要素ごとに別の購読にする。 */
-  deletions: readonly (readonly Filter[])[]
 }
 
 export function createSubscriptionFilters(
   botPublicKey: string,
-  since: number,
-  reminders: readonly Pick<Reminder, 'eventId'>[] = []
+  since: number
 ): SubscriptionFilters {
-  const reminderIds = [...new Set(reminders.map(({ eventId }) => eventId))]
-  const deletions: Filter[][] = [[{ kinds: [5], since }]]
-  // 停止していた間の削除も拾う。1つの購読が大きくなりすぎないよう分ける
-  for (let start = 0; start < reminderIds.length; start += DELETION_IDS_PER_SUBSCRIPTION) {
-    deletions.push([
-      { kinds: [5], '#e': reminderIds.slice(start, start + DELETION_IDS_PER_SUBSCRIPTION) },
-    ])
-  }
   return {
-    deletions,
     nameResponses: [{ kinds: [...SUBSCRIPTION_EVENT_KINDS], since }],
     commands: [{ kinds: [...SUBSCRIPTION_EVENT_KINDS], '#p': [botPublicKey], since }],
   }
@@ -71,16 +60,13 @@ export function createSubscriptionFilters(
 export function registerSubscriptions(
   dependencies: SubscriptionDependencies
 ): RegisteredSubscriptions {
-  const filters = createSubscriptionFilters(
-    dependencies.botPublicKey,
-    dependencies.clock.unixTime(),
-    dependencies.state.system.reminderList
-  )
+  const since = dependencies.clock.unixTime()
+  const filters = createSubscriptionFilters(dependencies.botPublicKey, since)
   const tracker = new HandlerTracker()
   const subscriptions = [
     registerNameResponseSubscription(dependencies, filters.nameResponses, tracker),
     registerCommandSubscription(dependencies, filters.commands, tracker),
-    ...registerDeletionSubscriptions(dependencies, filters.deletions, tracker),
+    dependencies.reminderDeletions.subscribe(since, (handler) => tracker.run(handler)),
   ]
   let stopPromise: Promise<SubscriptionDrainResult> | undefined
   return {
@@ -176,6 +162,7 @@ async function respondToName(event: Event, dependencies: SubscriptionDependencie
     // 投稿の応答を待つ間に次の呼びかけが来ても、続けては答えない
     const previousTimer = system.responseTimer
     system.responseTimer = now
+    saveClaim(event, now, dependencies)
     try {
       await respond()
     } catch (error) {
@@ -187,34 +174,18 @@ async function respondToName(event: Event, dependencies: SubscriptionDependencie
   }
 }
 
-/** リマインダの元のnoteを本人が削除したら、その予定も取り除く。 */
-function registerDeletionSubscriptions(
-  dependencies: SubscriptionDependencies,
-  subscriptions: SubscriptionFilters['deletions'],
-  tracker: HandlerTracker
-): RelaySubscription[] {
-  return subscriptions.map((filters) =>
-    dependencies.relay.subscribe(filters, {
-      onEvent: (event) => tracker.run(async () => removeDeletedReminders(event, dependencies)),
-    })
-  )
-}
-
-function removeDeletedReminders(event: Event, dependencies: SubscriptionDependencies): void {
-  const { system } = dependencies.state
-  const deletedIds = new Set(event.tags.filter(([name]) => name === 'e').map(([, id]) => id))
-  const remaining = system.reminderList.filter(
-    ({ eventId, eventPubkey }) => eventPubkey !== event.pubkey || !deletedIds.has(eventId)
-  )
-  if (event.kind !== 5 || remaining.length === system.reminderList.length) {
+/**
+ * 先の日時のeventは、急に止まったあとの起動でも届き直す。答える前に記録を保存する。
+ * ふつうのeventは届き直さないので、そのたびには保存しない。
+ */
+function saveClaim(event: Event, now: number, dependencies: SubscriptionDependencies): void {
+  if (event.created_at <= now) {
     return
   }
-  system.reminderList = remaining
   try {
     dependencies.saveState()
   } catch (error) {
-    // 次の定期保存で保存される
-    dependencies.logger.error('reminderの削除を保存できませんでした', error)
+    dependencies.logger.error('答えたeventの記録を保存できませんでした', error)
   }
 }
 
@@ -263,6 +234,7 @@ async function handleCommandEvent(
       return
     }
     claimEvent(dependencies.state.system, event.id, event, now)
+    saveClaim(event, now, dependencies)
 
     const user = dependencies.state.users.get(event.pubkey) ?? createDefaultUserState()
     // 答えている間に同じ人から次のeventが来ても、同じstateを使う

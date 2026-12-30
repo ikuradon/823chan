@@ -18,6 +18,7 @@ import type {
   RelayStatus,
   RelaySubscription,
   RelaySubscriptionHandlers,
+  SubscribeOptions,
 } from '@/ports/relay-client.js'
 
 const DEFAULT_RECONNECT_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 60_000]
@@ -126,8 +127,12 @@ export class RelayConnectionSupervisor {
     return this.publishQueue.publish(event, options)
   }
 
-  subscribe(filters: readonly Filter[], handlers: RelaySubscriptionHandlers): RelaySubscription {
-    return this.subscriptions.subscribe(filters, handlers)
+  subscribe(
+    filters: readonly Filter[],
+    handlers: RelaySubscriptionHandlers,
+    options?: SubscribeOptions
+  ): RelaySubscription {
+    return this.subscriptions.subscribe(filters, handlers, options)
   }
 
   close(): void {
