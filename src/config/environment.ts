@@ -103,7 +103,7 @@ export function configWarnings(config: AppConfig): string[] {
   const warnings: string[] = []
   if (config.forgottenListKey === undefined) {
     warnings.push(
-      'FORGOTTEN_LIST_KEY がないので、「わたしを忘れて」と頼んだ人の名簿を残しません。控えから戻すと、消した記録も戻ります'
+      'FORGOTTEN_LIST_KEY がないので、「わたしを忘れて」と頼んだ人の名簿を残しません。バックアップから戻すと、消した記録も戻ります'
     )
   }
   if (config.legacySearchEnvKeys.length > 0) {

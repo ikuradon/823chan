@@ -71,6 +71,24 @@ stateは `STATE_DB_FILE` のSQLite（Node標準の `node:sqlite`）に保存し�
 
 WAL modeのため、稼働中に本体だけをコピーすると `-wal` にある最新の変更が欠けます。
 
+### 復元したあと
+
+バックアップから戻すと、そのあとに `わたしを忘れて はい` で消した記録も戻ります。botを起動する前に、次の順で消し直してください。
+
+1. botを止めたまま、`STATE_DB_FILE` を戻す。Redisも失ったなら、Redisも戻す
+2. `FORGOTTEN_LIST_FILE` には、残っているうちでいちばん新しい名簿を置く。stateと同じ日の古い名簿では、そのあとの頼みが抜ける。続けて使うので、消さない
+3. `pnpm run build` のあと、`node dist/forget-after-restore.js --dry-run` で人数を確かめる。何も消さない
+4. `--dry-run` を外して動かす。`終わりました` と出たら、botを起動する
+
+`REDIS_URL` があるときは、どちらかを必ず付けます。
+
+- `--redis-copied-at=2026-01-02T03:04:05+09:00`: Redisも戻した。バックアップのコピーを始めた日時を書く
+- `--without-redis`: Redisは戻していない。Redisには触らない
+
+記録の多くは作った時刻を持たないので、コピーの時刻で見分けます。頼みより前のコピー（同じ時刻や、時刻の分からないものを含む）なら、その人の記録を全部消します。頼みよりあとのコピーなら、残っているのは戻ってきてからの記録なので、そのまま残します。stateのコピーの時刻は、保存のたびにstateへ書く `saved_at` で分かります。
+
+消す前にbotを起動すると、`saved_at` が進んで見分けられなくなります。そのときは、もう一度バックアップから戻してください。出力の「stateを最後に保存した日時」がバックアップの日時より新しければ、先にbotが動いています。
+
 ## 開発command
 
 ```sh
@@ -84,12 +102,14 @@ pnpm run test:integration
 pnpm run build
 pnpm run check
 pnpm run start
+pnpm run forget-after-restore
 ```
 
 - `dev`: TypeScript entrypointを直接起動
 - `check`: format、lint、typecheck、test、buildを順番に検証
 - `test:integration`: 実serviceへのread-only smoke test。通常の `check` には含まれない
 - `start`: build済みの `dist/app.js` をNode.jsで起動
+- `forget-after-restore`: バックアップから戻したあとの消し直し（[復元したあと](#復元したあと)）
 
 通常の変更では `pnpm run check` が成功することを完了条件にします。実relay、Redis、検索service、strfry、外部HTTP APIを使う検証はunit testと分離してください。
 
@@ -166,7 +186,7 @@ INTEGRATION_TARGETS=http,relay pnpm run test:integration
 
 取込元のJSON（`MEMORY_FILE`）とbackupは書き換えないので、要らなくなったものは手で消してください。
 
-利用者ごとの記録を持つ機能を足すときは、`PersonalDataSource`（`src/core/personal-data.ts`）を用意して `src/features/registry.ts` の `sources` に加えてください。
+利用者ごとの記録を持つ機能を足すときは、`PersonalDataSource`（`src/core/personal-data.ts`）を用意して `src/features/registry.ts` の `personalDataSources` に加えてください。
 
 ## 祝日の一覧
 
