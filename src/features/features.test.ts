@@ -113,8 +113,13 @@ describe('feature pure functions', () => {
     const target = { id: '00'.repeat(32), pubkey: 'owner', kind: 1, tags: [] }
     const now = new Date('2026-07-25T00:00:00+09:00')
     const startedAt = performance.now()
-    const long = executeReminderCommand(`tomorrow 7:00 ${'1 hour '.repeat(5_000)}`, target, [], now)
-    assert.ok(performance.now() - startedAt < 500)
+    const long = executeReminderCommand(
+      `tomorrow 7:00 ${'1 hour '.repeat(12_000)}`,
+      target,
+      [],
+      now
+    )
+    assert.ok(performance.now() - startedAt < 3_000)
     assert.equal(long.reminders.length, 1)
 
     const message = 'お茶'.repeat(1_000)

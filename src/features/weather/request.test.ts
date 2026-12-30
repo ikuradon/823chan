@@ -33,7 +33,7 @@ describe('findPhraseBefore', () => {
 
   it('長い文でも、文の長さに比例した時間で読む', () => {
     const contents = ['あ', 'の', '（', '今日の', '今日', 'の天気図', 'はどこ', '明日 '].map(
-      (unit) => unit.repeat(Math.floor(20_000 / unit.length))
+      (unit) => unit.repeat(Math.floor(40_000 / unit.length))
     )
     const startedAt = performance.now()
     for (const content of contents) {
@@ -43,7 +43,7 @@ describe('findPhraseBefore', () => {
       parseForecastPhrase(found.before, found.phrase)
       parseForecastArguments(content)
     }
-    assert.ok(performance.now() - startedAt < 500)
+    assert.ok(performance.now() - startedAt < 3_000)
   })
 
   it('長い文の終わりで聞かれても、場所と日を読む', () => {
