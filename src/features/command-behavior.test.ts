@@ -48,6 +48,7 @@ const commands = createCommandRegistry({
     },
     logger: { info: () => undefined, error: () => undefined },
   },
+  botPublicKey: '',
   relayQuery: {
     scan: async () => [],
     count: async () => 0,

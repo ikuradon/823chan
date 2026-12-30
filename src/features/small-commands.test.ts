@@ -413,6 +413,7 @@ describe('わたしのデータ', () => {
   it('todo、メモ、くり返しも数え、全部消して、お知らせからやり直す', async () => {
     const { ask: request, system, user } = harness()
     const entryCommands = createEntryCommands({
+      botPublicKey: '',
       logger: { info: () => undefined, error: () => undefined },
     })
     const add = () => ask(entryCommands, 'todo 牛乳', { system, user })

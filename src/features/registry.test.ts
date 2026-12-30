@@ -35,6 +35,7 @@ describe('command registry', () => {
       },
       logger: { info: () => undefined, error: () => undefined },
     },
+    botPublicKey: '',
     relayQuery: {
       scan: async () => [],
       count: async () => 0,
@@ -281,6 +282,7 @@ describe('command registry', () => {
         '毎月10日は給料日',
       ],
       ...['平日の8時に集合', '平日つらい', '毎週月曜の8時', '毎日お知らせして'],
+      ...['毎日8時に起こして！って言ってた', '毎朝7時に起こしてくれ！とは言わない'],
     ]) {
       const names = commands.filter((command) => command.match(content)).map(({ name }) => name)
       assert.deepEqual(

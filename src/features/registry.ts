@@ -41,6 +41,7 @@ export interface CommandRegistryDependencies {
   search: SearchCommandDependencies
   weather: WeatherCommandDependencies
   relayQuery: RelayQuery
+  botPublicKey: string
   holidays: HolidayCalendar
   logger: Logger
 }
@@ -55,7 +56,7 @@ export function createCommandRegistry(
     ...createBasicCommands(dependencies.basic),
     ...createCurrencyCommands(dependencies.currency),
     ...createReminderCommands(dependencies.reminder),
-    ...createEntryCommands({ logger: dependencies.logger }),
+    ...createEntryCommands(dependencies),
     ...createWeatherCommands(dependencies.weather),
     requiredCommand(searchCommands, 'calculator'),
     requiredCommand(accessCommands, 'passport'),

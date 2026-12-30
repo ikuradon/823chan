@@ -18,6 +18,8 @@ const NOTICE =
 const FAILED = 'うまく保存できませんでした…\n少し待ってから、もう一度送ってください！'
 const ID = '01'.repeat(32)
 const NPUB = nip19.npubEncode('02'.repeat(32))
+const BOT = 'b0'.repeat(32)
+const BOT_NPUB = nip19.npubEncode(BOT)
 
 describe('todo', () => {
   it('覚えて、番号つきで見せて、終えて、消す', async () => {
@@ -63,8 +65,10 @@ describe('todo', () => {
     await ask('todo 最初')
     const cases: Array<[text: string, content: string, at: string]> = [
       ['明日18時まで 牛乳を買う', '牛乳を買う', '2026-12-31(木) 18:00'],
+      ['明日18時まで: 牛乳を買う', '牛乳を買う', '2026-12-31(木) 18:00'],
       ['明日18時までに牛乳を買う', '牛乳を買う', '2026-12-31(木) 18:00'],
       ['牛乳を買う 明日の 18時まで', '牛乳を買う', '2026-12-31(木) 18:00'],
+      ['牛乳を買う 明日18時までです', '牛乳を買う', '2026-12-31(木) 18:00'],
       ['牛乳を買う、金曜までに', '牛乳を買う', '2027-01-01(金) 09:00'],
       ['金曜まで 牛乳を買う', '牛乳を買う', '2027-01-01(金) 09:00'],
       ['1/10まで 会議は10時からの資料', '会議は10時からの資料', '2027-01-10(日) 09:00'],
@@ -93,6 +97,7 @@ describe('todo', () => {
       ['明日3時まで 牛乳', /^3時が午前か午後か/],
       ['今日まで 牛乳', /^何時か分かりません/],
       ['今日の19時まで 牛乳', /^2026-12-30\(水\) 19:00 はもう過ぎています/],
+      ['明日18時までにね', /^覚えることが読み取れません/],
       ['明日18時まで', /^覚えることが読み取れません/],
       ['\u200b', /^覚えることが読み取れません/],
     ] as const) {
@@ -104,36 +109,78 @@ describe('todo', () => {
   it('「まで」のない日時と、日時でない「まで」は、文のまま覚える', async () => {
     const { ask, system } = harness()
     await ask('todo 最初')
-    for (const text of [
-      '駅まで歩く',
-      '最後まで 読む',
-      '明日までの宿題',
-      '100均に行く',
-      '2つ買う',
-    ]) {
-      assert.equal(
-        await ask(`todo ${text}`),
-        `todo ${system.entries.length}番「${text}」を覚えました！`
-      )
+    const added = (text: string) => `todo ${system.entries.length}番「${text}」を覚えました！`
+    for (const text of ['駅まで歩く', '最後まで 読む', '100均に行く', '2つ買う']) {
+      assert.equal(await ask(`todo ${text}`), added(text))
     }
-    assert.match(
-      await ask('todo 明日 牛乳を買う'),
-      /「明日 牛乳を買う」を覚えました！\nお知らせがいるときは/
-    )
+    const hint =
+      '\nお知らせは設定していません。いるときは「todo 明日18時まで 牛乳を買う」のように、日時を先に書いてください！'
+    for (const text of [
+      '明日 牛乳を買う',
+      '明日までの宿題',
+      'レポートを金曜までに出す',
+      '家賃を25日までに振り込む',
+      '今日中に牛乳',
+      '1時間以内に 電話',
+      '明日いっぱいまで 電話',
+      '牛乳(明日18時まで)',
+      '明日まで有効のクーポンを使う',
+      '18時まで開いてる郵便局に行く',
+      '会議室を予約 10時から11時まで',
+    ]) {
+      assert.equal(await ask(`todo ${text}`), added(text) + hint)
+    }
     assert.ok(system.entries.every(({ dueAt }) => dueAt === undefined))
   })
 
   it('番号のない「できた」や、いくつもの番号は、聞き返す', async () => {
     const { ask, system } = harness()
     for (const text of ['A', 'B']) await ask(`todo ${text}`)
-    for (const text of ['todo できた', 'todo 消して', 'todo 1 2 できた', 'todo 1と2を消して']) {
-      assert.equal(
-        await ask(text),
-        'どのtodoか、番号を1つ書いてください！\n例: todo 1 消して',
-        text
-      )
+    const which = /^どのtodoをどうするのか分かりませんでした…\n「todo 1 消して」/
+    for (const text of [
+      'できた',
+      '消して',
+      '1 2 できた',
+      '1と2を消して',
+      '1 消して 2',
+      '1 できた、2も',
+      '1 できた！2も',
+      '1 できた？',
+      '1 できた！よね？',
+      // 番号で始まる別の用事かもしれない
+      '1 削除 ボタンを実装する',
+      '2 完了 報告書を出す',
+      '2 やった ことを日記に書く',
+      '1 delete ボタンのtest',
+    ]) {
+      assert.match(await ask(`todo ${text}`), which, text)
     }
     assert.equal(system.entries.length, 2)
+  })
+
+  it('終えたことに添えた言葉は、じゃまをしない', async () => {
+    const { ask, system } = harness()
+    for (const text of [
+      '1 できた！やったー',
+      '2 終わりました🎉',
+      '3を消してください。',
+      '4 できたよ〜',
+      '5 できたー！',
+      '6 完了しました',
+      '7 削除してください',
+      '8 やりました ありがとう！',
+    ]) {
+      await ask('todo A')
+      assert.match(await ask(`todo ${text}`), /できました🎉|消しました！/, text)
+    }
+    assert.deepEqual(system.entries, [])
+  })
+
+  it('一覧は番号の順', async () => {
+    const { ask, fill, system } = harness()
+    fill(3, 'todo')
+    system.entries.reverse()
+    assert.match(await ask('todo'), /\n1\. x\n2\. x\n3\. x\n/)
   })
 
   it('長い一覧は10件ずつ見せる', async () => {
@@ -162,6 +209,9 @@ describe('メモ', () => {
         '全部読むときは「メモ 1」、消すときは「メモ 1 消して」です！'
     )
     assert.equal(await ask('メモ 2'), `メモ 2番\n${long}\n2行目`)
+    for (const text of ['メモ 2 全文', 'メモ 2の全文', 'メモ 2 詳しく']) {
+      assert.match(await ask(text), /^メモ 2番\n/)
+    }
     for (const text of ['メモ 探して wi-fi x1', 'メモ x1を探して', 'めも X1 さがして']) {
       assert.match(await ask(text), /のメモは1件です！\n1\. Wi-Fiの型番はＸ１$/, text)
     }
@@ -175,7 +225,7 @@ describe('メモ', () => {
     assert.equal(await ask('メモ 3 消して'), 'メモ 3番「型番」を消しました！')
     assert.equal(
       await ask('メモ 消して'),
-      'どのメモか、番号を1つ書いてください！\n例: メモ 1 消して'
+      'どのメモをどうするのか分かりませんでした…\n「メモ 1 消して」のように、番号を1つだけ書いてください！'
     )
   })
 
@@ -195,14 +245,25 @@ describe('メモ', () => {
       const answer = await ask(`メモ x ${hidden}${NPUB} y`)
       assert.ok(!/nostr:|npub1\w{5}/i.test(answer), answer)
     }
+    for (const invoice of ['lnbc2500u1', 'LNBC10U1', 'lntb20m1', 'lnbc1', 'lno1', 'creqA']) {
+      assert.equal(toInactiveText(`${invoice}${'q'.repeat(40)}`), `${invoice}qqqq…`)
+    }
+    assert.equal(toInactiveText('#️⃣'), '#️⃣')
     assert.ok(!/#[^\s#]/.test(toInactiveText('##a ＃b')))
   })
 
-  it('終わりの言及は、botの宛名とみなして除く', async () => {
+  it('終わりにあるbotの宛名だけを除く', async () => {
     const { ask, system } = harness()
-    await ask(`メモ 鍵は${'\n'}箱 nostr:${NPUB} nostr:${NPUB}`)
+    await ask(`メモ 鍵は${'\n'}箱 nostr:${BOT_NPUB} nostr:${nip19.nprofileEncode({ pubkey: BOT })}`)
     assert.equal(system.entries[0]?.content, '鍵は\n箱')
-    assert.match(await ask(`メモ nostr:${NPUB}`), /^あなたのメモは1件/)
+    assert.match(await ask(`メモ nostr:${BOT_NPUB}`), /^あなたのメモは1件/)
+    // ほかの人への言及は、書かれた文の一部
+    await ask(`メモ Aさんの鍵 nostr:${NPUB}`)
+    await ask(`メモ nostr:${NPUB}`)
+    assert.deepEqual(
+      system.entries.slice(1).map(({ content }) => content),
+      [`Aさんの鍵 nostr:${NPUB}`, `nostr:${NPUB}`]
+    )
   })
 })
 
@@ -272,6 +333,7 @@ function harness() {
   const control = { savingFails: false, replyFails: false }
   let saves = 0
   const commands = createEntryCommands({
+    botPublicKey: BOT,
     logger: { info: () => undefined, error: () => undefined },
   })
   return {

@@ -238,16 +238,21 @@ function decodeEventId(value: string): string | undefined {
   }
 }
 
+/** 「起こして！って言われた」。頼まれたことの話で、頼みごとではない。 */
+const QUOTED = /^(?:って|とは|と[言い])/
+
 /** 「10分後に教えて ラーメン」。時刻か「N分後」で始まり、すぐ「に教えて」と続くものだけ。 */
 function requestWithoutKeyword(content: string): string | null {
   const request = withoutCalls(content).replace(/\s+/g, (space) =>
     space.includes('\n') ? ' ' : space
   )
   const repeat = readRepeatPhrase(request)
-  if (repeat?.asked === true && repeat.clock?.hour !== undefined) return request
+  if (repeat?.asked === true && repeat.clock?.hour !== undefined) {
+    return QUOTED.test(repeat.text) ? null : request
+  }
   const phrase = readTimePhrase(request)
   const hasTime = phrase?.clock?.hour !== undefined || (phrase?.amounts.length ?? 0) > 0
-  return phrase?.asked === true && hasTime ? request : null
+  return phrase?.asked === true && hasTime && !QUOTED.test(phrase.text) ? request : null
 }
 
 export const reminderPersonalData: PersonalDataSource = {

@@ -1,13 +1,17 @@
 const MAX_INPUT_LENGTH = 500
 const MAX_COMBINING_MARKS = 2
 
+/** NostrのID、Lightningの請求（金額つきの「lnbc2500u1…」も）の先頭。 */
+const ID_HEAD =
+  '(?:(?:npub|nsec|note|nevent|nprofile|naddr|nrelay|lnurl|lno)1|ln(?:bcrt|bc|tbs|tb)\\d*[munp]?1)'
+
 const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' })
 
 /** 文の中で、linkや引用として働くもの。取り除いたあとに現れることがあるので、なくなるまで繰り返す。 */
 const REMOVED_PATTERNS = [
   /[a-z][a-z0-9+.-]*:\/\/\S*/gi,
   /\b(?:nostr|mailto|lightning|bitcoin|tel|data|javascript):\S*/gi,
-  /(?:npub|nsec|note|nevent|nprofile|naddr|nrelay|lnurl|lnbc)1[02-9ac-hj-np-z]{6,}/gi,
+  new RegExp(`${ID_HEAD}[02-9ac-hj-np-z]{6,}`, 'gi'),
   /\bwww\.\S*/gi,
 ]
 
@@ -49,8 +53,10 @@ export function toStoredText(text: string): string {
     .join('\n')
 }
 
-const ID =
-  /(?:nostr:\s*)*((?:npub|nsec|note|nevent|nprofile|naddr|nrelay|lnurl|lnbc)1[02-9ac-hj-np-z]{4}|cashu[a-z][\w-]{4})[\w-]+/gi
+const ID = new RegExp(
+  `(?:nostr:\\s*)*(${ID_HEAD}[02-9ac-hj-np-z]{4}|(?:cashu|creq)[ab][\\w-]{4})[\\w-]+`,
+  'gi'
+)
 
 /**
  * 本人の文を、botの投稿に載せる形にする。言葉は残し、link・引用・hashtagとしては働かない形に変える。
@@ -62,7 +68,7 @@ export function toInactiveText(text: string): string {
     .replaceAll('://', '：//')
     .replace(/\b(nostr|mailto|lightning|bitcoin|tel|data|javascript|magnet):/gi, '$1：')
     .replace(/(?<=[\p{L}\p{N}-])\.(?=\p{L})/gu, '．')
-    .replace(/([#＃])(?=[^\s#＃])/g, '$1 ')
+    .replace(/([#＃])(?=[^\s#＃])(?!\ufe0f|\u20e3)/g, '$1 ')
 }
 
 /** 1行にして、`maxLength` 文字までにする。 */

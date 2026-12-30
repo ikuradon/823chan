@@ -28,12 +28,21 @@ const PUBLIC_NOTICE =
   '※ここへの投稿とわたしの答えは、だれでも読めます！秘密のことは書かないでください。(このお知らせは今回だけです)'
 const CHEERS = ['おつかれさまでした！', 'えらい！', 'さすがです！', 'やりましたね！']
 
-export function createEntryCommands({ logger }: { logger: Logger }): CommandDefinition[] {
+export interface EntryCommandDependencies {
+  /** 投稿の終わりにあるbotの宛名を見分ける。 */
+  botPublicKey: string
+  logger: Logger
+}
+
+export function createEntryCommands({
+  botPublicKey,
+  logger,
+}: EntryCommandDependencies): CommandDefinition[] {
   const define = (kind: EntryKind, usage: string, description: string) =>
     defineCommand({
       name: kind,
       help: { group: 'リマインダと暦', usage, description },
-      match: (content) => readEntryRequest(content, kind),
+      match: (content) => readEntryRequest(content, kind, botPublicKey),
       handle: async (context, request) => {
         if (containsSecretKey(context.event.content)) {
           await context.reply(SECRET_KEY_WARNING)
@@ -75,9 +84,9 @@ function answerRequest(
   logger: Logger
 ): string {
   const { event, system } = context
-  const own = system.entries.filter(
-    (entry) => entry.kind === kind && entry.eventPubkey === event.pubkey
-  )
+  const own = system.entries
+    .filter((entry) => entry.kind === kind && entry.eventPubkey === event.pubkey)
+    .sort((a, b) => a.number - b.number)
   const name = NAMES[kind]
   switch (request.type) {
     case 'add':
@@ -87,7 +96,7 @@ function answerRequest(
     case 'search':
       return search(own, request.words)
     case 'which':
-      return `どの${name}か、番号を1つ書いてください！\n例: ${name} 1 消して`
+      return `どの${name}をどうするのか分かりませんでした…\n「${name} 1 消して」のように、番号を1つだけ書いてください！`
   }
 
   const entry = own.find(({ number }) => number === request.number)
@@ -171,7 +180,9 @@ function add(
     `${title(entry)}を覚えました！`,
     ...(dueAt === undefined ? [] : [`${formatReminderTime(dueAt)} にお知らせします！`]),
     ...(deadline?.status === 'none' && deadline.mentionsTime
-      ? ['お知らせがいるときは「todo 明日18時まで 牛乳を買う」のように「まで」をつけてください！']
+      ? [
+          'お知らせは設定していません。いるときは「todo 明日18時まで 牛乳を買う」のように、日時を先に書いてください！',
+        ]
       : []),
     ...(kind === 'memo' && content.length <= 20 && own.some((other) => matches(other, content))
       ? [`前のメモを探すときは「メモ 探して ${toInactiveLine(content, 20)}」と書いてください！`]

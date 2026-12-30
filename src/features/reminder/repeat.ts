@@ -47,6 +47,12 @@ const WEEKLY = new RegExp(
 )
 const MONTHLY = new RegExp(`^毎月の?\\s?(?:(${NUMBER})日|(?:月末|末日?|最終日))`)
 
+/** 「平日のみ」「月曜は除く」「と 木曜の8時」。くり返す日の続きなので、知らせる文とは決めない。 */
+const LIMITS = new RegExp(
+  `(?:平日|土日|週末|祝日|休日|${DAY}曜日?|${NUMBER}日)[はをの]?\\s?(?:のみ|だけ|以外|除|抜き|休み|なし)` +
+    `|^(?:と|や|&|\\+|・)(?:\\s|\\d|${DAY}曜|毎|平日)`
+)
+
 export function startsWithRepeat(text: string): boolean {
   return /^\s*(?:毎|平日|隔週)/.test(text)
 }
@@ -62,7 +68,10 @@ export function readRepeatPhrase(source: string): RepeatPhrase | undefined {
   const position = start + head.length
   const clocked = readClock(source, text, position)
   const tail = clocked ?? readTail(source, text, position, 'day')
-  if (tail === undefined || tail.deadline) return undefined
+  if (tail === undefined || tail.deadline || LIMITS.test(toHalfWidth(tail.text))) return undefined
+  // 「毎朝晩」「毎朝 夕方」は、どちらかだけにしない
+  const period = clocked?.clock.period
+  if (period !== undefined && head.period !== undefined && period !== head.period) return undefined
   const clock =
     clocked === undefined
       ? head.period === undefined

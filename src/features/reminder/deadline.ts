@@ -2,6 +2,7 @@ import { toHalfWidth } from '@/core/note-text.js'
 import {
   continuesTime,
   NUMBER,
+  PERIODS,
   readTimePhrase,
   resolveTimePhrase,
   type TimeReading,
@@ -11,7 +12,7 @@ const UNREADABLE =
   'いつまでなのか読み取れませんでした…\n「todo 明日18時まで 牛乳を買う」のように書いてください！'
 
 export type Deadline =
-  /** `mentionsTime` は、「まで」はないが日時で始まっていること。 */
+  /** `mentionsTime` は、お知らせする日時としては読まなかった日時があること。 */
   | { status: 'none'; mentionsTime: boolean }
   | { status: 'found'; reading: TimeReading; text: string }
 
@@ -46,13 +47,22 @@ export function readDeadline(source: string, now: Date): Deadline {
   if (until.some((match) => match !== null && isAboutTime(match[1]!))) {
     return { status: 'found', reading: { status: 'unclear', hint: UNREADABLE }, text: '' }
   }
-  return { status: 'none', mentionsTime: phrase !== undefined && phrase.text !== '' }
+  return {
+    status: 'none',
+    mentionsTime: (phrase !== undefined && phrase.text !== '') || TIME_BEFORE_UNTIL.test(text),
+  }
 }
 
 const TIME_WORD = new RegExp(
   `^(?:再?来週|今週|今?週末|再?来月|今月|再?来年|今年|年末|年内|年明け|毎|平日|${NUMBER}(?:分|時間|日|週間|[かヶケ]月|月|年))`
 )
 
+const TIME_BEFORE_UNTIL = new RegExp(
+  `(?:${NUMBER}(?:時|じ|分|日|月)|時半|\\d:\\d\\d|曜日?|今日|きょう|明日|あした|明後日|あさって|今週|来週|週末|月末|今月|来月|年末|年内|正午|${PERIODS})(?:中|いっぱい)?まで` +
+    `|(?:時間|分|日|週間)以内|[日週月]中に`
+)
+
 function isAboutTime(text: string): boolean {
-  return continuesTime(text) || TIME_WORD.test(text)
+  // 「10時から11時まで」は、いつまでにするかではない
+  return !text.includes('から') && (continuesTime(text) || TIME_WORD.test(text))
 }
