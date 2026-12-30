@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { formatHelp } from '@/features/basic/help.js'
+import { createDefaultSystemState, createDefaultUserState } from '@/core/state.js'
 import { createCommandRegistry } from '@/features/registry.js'
 
 describe('command registry', () => {
+  const forgotten: string[] = []
   const commands = createCommandRegistry({
     basic: {
       blockHeight: { getBlockHeight: async () => 1 },
@@ -42,7 +44,29 @@ describe('command registry', () => {
       metadata: async () => null,
     },
     holidays: { getHolidays: async () => [] },
+    personalData: {
+      forgottenList: { append: (pubkey, at) => void forgotten.push(`${pubkey} ${at}`) },
+      backupKeptDays: 9,
+    },
     logger: { info: () => undefined, error: () => undefined },
+  })
+
+  it('名簿と、控えを残す日数の設定を「わたしを忘れて」に渡す', async () => {
+    const replies: string[] = []
+    const forget = commands.find(({ name }) => name === 'forget-me')
+    await forget?.match('わたしを忘れて はい')?.execute({
+      event: { id: '', pubkey: 'me', kind: 1, content: '', tags: [], created_at: 0, sig: '' },
+      system: createDefaultSystemState(),
+      user: createDefaultUserState(),
+      clock: { now: () => new Date(5_000), unixTime: () => 5 },
+      random: { next: () => 0 },
+      reply: async (content) => void replies.push(content),
+      react: async () => undefined,
+      requestShutdown: () => undefined,
+      saveState: () => undefined,
+    })
+    assert.deepEqual(forgotten, ['me 5'])
+    assert.match(replies.join(), /最長9日残ることがあり/)
   })
 
   it('現行command順を名前付き定義で維持する', () => {

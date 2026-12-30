@@ -50,7 +50,8 @@ export async function forgetAfterRestore(
       requests,
       sources: personalDataSources(keyValueStore),
       state,
-      saveState: () => store.save(state),
+      // 保存の時刻を進めると、新しい名簿でやり直しても、残りを消せなくなる
+      saveState: () => store.saveKeepingTime(state),
       ...(savedAt === undefined ? {} : { stateCopiedAt: savedAt }),
       ...(redisCopiedAt === undefined ? {} : { externalCopiedAt: redisCopiedAt }),
       dryRun,
@@ -61,7 +62,7 @@ export async function forgetAfterRestore(
     logger.info(
       savedAt === undefined
         ? 'stateを最後に保存した日時: 記録なし（どの頼みよりも古いとみなします）'
-        : `stateを最後に保存した日時: ${time(savedAt)}（バックアップの日時より新しいのは、先にbotかこのcommandが動いたとき。botなら戻し直してください）`
+        : `stateを最後に保存した日時: ${time(savedAt)}（バックアップの日時より新しければ、先にbotが動いています。戻し直してください）`
     )
     logger.info(`state: ${counts(result.state)}`)
     logger.info(
@@ -71,7 +72,9 @@ export async function forgetAfterRestore(
     )
     const { requested, found } = result.state
     if (requested > 0 && found + (result.external?.found ?? 0) === 0) {
-      logger.info('当てはまる人がいません。FORGOTTEN_LIST_KEY が当時と同じか確かめてください')
+      logger.info(
+        '当てはまる人がいません。まだ1度も消していないなら、FORGOTTEN_LIST_KEY が当時と同じか確かめてください'
+      )
     }
     const failed = result.external?.failed ?? 0
     logger.info(
@@ -104,7 +107,7 @@ function readOptions(args: readonly string[], config: AppConfig) {
   }
   if (config.redisUrl !== undefined && (copiedAt === undefined) !== withoutRedis) {
     throw new Error(
-      'Redisも戻したなら --redis-copied-at=<コピーを始めた日時>、戻していないなら --without-redis の、どちらか1つが必要です'
+      'Redisも戻したなら --redis-copied-at=<バックアップの中身の日時>、戻していないなら --without-redis の、どちらか1つが必要です'
     )
   }
   return {

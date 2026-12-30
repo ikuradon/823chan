@@ -72,7 +72,6 @@ export async function forgetAgain(
         }
       )
     for (const pubkey of statePeople) await forget(pubkey, 'state')
-    // 保存すると写しの時刻が進み、次は消さなくなる。だから全員分をまとめて1度で保存する
     if (statePeople.length > 0) dependencies.saveState()
     for (const pubkey of externalPeople) {
       if ((await forget(pubkey, 'external')).length > 0) failed += 1

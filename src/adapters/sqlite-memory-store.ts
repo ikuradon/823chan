@@ -210,12 +210,21 @@ export class SqliteMemoryStore implements MemoryStore {
 
   save(state: BotState): void {
     const now = Math.floor(Date.now() / 1_000)
+    this.saveUsed(state, now, (database) => writeMeta(database, SAVED_AT_KEY, String(now)))
+  }
+
+  /** 最後に保存した時刻を進めずに保存する。戻したバックアップを、botを起動する前に直すときに使う。 */
+  saveKeepingTime(state: BotState): void {
+    this.saveUsed(state, Math.floor(Date.now() / 1_000))
+  }
+
+  private saveUsed(state: BotState, now: number, extra?: (database: DatabaseSync) => void): void {
     this.write(
       {
         ...state,
         users: new Map([...state.users].filter(([, user]) => hasUserRecord(user, now))),
       },
-      (database) => writeMeta(database, SAVED_AT_KEY, String(now))
+      extra
     )
   }
 

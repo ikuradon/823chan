@@ -164,8 +164,18 @@ describe('バックアップから戻したあとの消し直し', () => {
     assert.deepEqual(after.users.get(BOB), before.users.get(BOB))
 
     const again = await run()
-    assert.match(again.output, /頼んだ人 0人、そのうち記録のある人 0人/)
+    assert.match(again.output, /頼んだ人 2人、そのうち記録のある人 0人/)
     assert.deepEqual(read(), after)
+  })
+
+  it('古い名簿で動かしたあとでも、新しい名簿でやり直すと、残りの人の記録も消す', async () => {
+    restore()
+    list().append(ALICE, COPIED_AT + 10)
+    await run()
+    assert.deepEqual([holders(read()), read().savedAt], [[BOB, CAROL], COPIED_AT])
+    list().append(BOB, COPIED_AT + 20)
+    await run()
+    assert.deepEqual(holders(read()), [CAROL])
   })
 
   it('写しと同じ時刻の頼みは消し、写しより前の頼みは、戻ってきた人の記録として残す', async () => {
