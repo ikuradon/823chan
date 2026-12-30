@@ -1,7 +1,7 @@
 import type { Event } from 'nostr-tools/core'
 
 import type { Clock } from '@/core/clock.js'
-import type { BotState } from '@/core/state.js'
+import type { BotState, NoteReference } from '@/core/state.js'
 import type { Logger } from '@/ports/logger.js'
 import type { RelayClient, RelaySubscription } from '@/ports/relay-client.js'
 
@@ -22,9 +22,9 @@ export interface ReminderDeletionDependencies {
 type Run = (handler: () => Promise<void>) => Promise<void>
 
 /**
- * リマインダの元のnoteを本人が削除（kind 5）したら、その予定も取り除く。
+ * リマインダ、todo、メモの元のnoteを本人が削除（kind 5）したら、その記録も取り除く。
  *
- * 接続するたびに、そのとき残っている予定について削除の履歴を読み直す。
+ * 接続するたびに、そのとき残っている記録について削除の履歴を読み直す。
  * 読み終わるまでは `isReady` がfalseになり、配信を待たせる。読み終えた購読は、
  * 日時が前の削除があとから届いても受け取れるように、次に読み直すまで開いておく。
  */
@@ -48,7 +48,7 @@ export class ReminderDeletions {
 
   subscribe(since: number, run: Run): RelaySubscription {
     const live = this.dependencies.relay.subscribe([{ kinds: [5], since }], {
-      onEvent: (event) => run(async () => this.removeReminders(event)),
+      onEvent: (event) => run(async () => this.removeRecords(event)),
       // EOSEは接続するたびに届く
       onEndOfStoredEvents: () => run(async () => this.readHistory(run)),
     })
@@ -64,7 +64,9 @@ export class ReminderDeletions {
     const { relay, state } = this.dependencies
     this.closeHistory()
     const { connectedAt } = relay.getStatus()
-    const ids = [...new Set(state.system.reminderList.map(({ eventId }) => eventId))]
+    const { entries, reminderList, repeats } = state.system
+    const notes: readonly NoteReference[] = [...reminderList, ...repeats, ...entries]
+    const ids = [...new Set(notes.map(({ eventId }) => eventId))]
     const chunks: string[][] = []
     for (let start = 0; start < ids.length; start += IDS_PER_SUBSCRIPTION) {
       chunks.push(ids.slice(start, start + IDS_PER_SUBSCRIPTION))
@@ -79,7 +81,7 @@ export class ReminderDeletions {
       relay.subscribe(
         [{ kinds: [5], '#e': chunk }],
         {
-          onEvent: (event) => run(async () => this.removeReminders(event)),
+          onEvent: (event) => run(async () => this.removeRecords(event)),
           onEndOfStoredEvents: () =>
             run(async () => {
               unread.delete(chunk)
@@ -108,21 +110,23 @@ export class ReminderDeletions {
     }
   }
 
-  private removeReminders(event: Event): void {
-    const { logger, saveState, state } = this.dependencies
+  private removeRecords(event: Event): void {
+    if (event.kind !== 5) return
+    const { logger, saveState } = this.dependencies
+    const { system } = this.dependencies.state
     const deletedIds = new Set(event.tags.filter(([name]) => name === 'e').map(([, id]) => id))
-    const remaining = state.system.reminderList.filter(
-      ({ eventId, eventPubkey }) => eventPubkey !== event.pubkey || !deletedIds.has(eventId)
-    )
-    if (event.kind !== 5 || remaining.length === state.system.reminderList.length) {
-      return
-    }
-    state.system.reminderList = remaining
+    const isDeleted = ({ eventId, eventPubkey }: NoteReference) =>
+      eventPubkey === event.pubkey && deletedIds.has(eventId)
+    const { entries, reminderList, repeats } = system
+    if (![...reminderList, ...repeats, ...entries].some(isDeleted)) return
+    system.reminderList = reminderList.filter((reminder) => !isDeleted(reminder))
+    system.repeats = repeats.filter((repeat) => !isDeleted(repeat))
+    system.entries = entries.filter((entry) => !isDeleted(entry))
     try {
       saveState()
     } catch (error) {
       // 次の定期保存で保存される
-      logger.error('reminderの削除を保存できませんでした', error)
+      logger.error('noteの削除による取り除きを保存できませんでした', error)
     }
   }
 }

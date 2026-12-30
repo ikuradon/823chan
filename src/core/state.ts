@@ -1,10 +1,53 @@
-export interface Reminder {
-  remindAt: number
+/** 記録の元になったnote。お知らせはこのnoteへの返信になる。 */
+export interface NoteReference {
   eventId: string
   eventPubkey: string
   eventKind: number
   eventTags: string[][]
+}
+
+export interface Reminder extends NoteReference {
+  remindAt: number
   content: string
+}
+
+/** くり返す日。`monthDay` のない月は、その月の最後の日にする。31は月末と同じ。 */
+export type RepeatRule =
+  | { weekdays: readonly number[]; monthDay?: undefined }
+  | { monthDay: number; weekdays?: undefined }
+
+/** くり返しのリマインダ。書き換えずに、新しいobjectに置き換える。 */
+export interface RepeatingReminder extends NoteReference {
+  rule: RepeatRule
+  hour: number
+  minute: number
+  nextAt: number
+  content: string
+}
+
+export type EntryKind = 'todo' | 'memo'
+
+/** todoとメモ。書き換えずに、新しいobjectに置き換える。 */
+export interface Entry extends NoteReference {
+  kind: EntryKind
+  /** 本人に見せる番号。消えたあとも、ほかのものには使わない。 */
+  number: number
+  content: string
+  /** お知らせする日時。 */
+  dueAt?: number
+  /** お知らせを終えたか。 */
+  reminded: boolean
+}
+
+/** todo・メモ・くり返しのリマインダを使った人の記録。 */
+export interface PersonRecord {
+  /** 投稿と答えをだれでも読めることを、もう伝えたか。 */
+  noticeShown: boolean
+  /** 最後に使った番号。 */
+  lastTodo: number
+  lastMemo: number
+  /** 最後にbotに話しかけた時刻（秒）。くり返しのリマインダがある人だけ更新する。 */
+  lastTalkAt: number
 }
 
 export interface CurrencyData {
@@ -38,6 +81,8 @@ export interface SystemState {
   responseTimer: number
   statusTimer: number
   reminderList: Reminder[]
+  repeats: RepeatingReminder[]
+  entries: Entry[]
   handledEvents: HandledEvent[]
 }
 
@@ -46,6 +91,7 @@ export interface UserState {
   failedTimer: number
   infoTimer: number
   loginBonus?: LoginBonus
+  person?: PersonRecord
 }
 
 export interface BotState {
@@ -71,6 +117,8 @@ export function createDefaultSystemState(): SystemState {
     responseTimer: 0,
     statusTimer: 0,
     reminderList: [],
+    repeats: [],
+    entries: [],
     handledEvents: [],
   }
 }
@@ -91,6 +139,7 @@ export function hasUserRecord(user: UserState, now: number): boolean {
   return (
     user.counter !== 0 ||
     user.loginBonus !== undefined ||
+    user.person !== undefined ||
     now - user.infoTimer < INFO_COOLDOWN_SECONDS ||
     now - user.failedTimer < UNKNOWN_COMMAND_COOLDOWN_SECONDS
   )
@@ -115,6 +164,9 @@ export function normalizeSystemState(value: unknown): SystemState {
     reminderList: Array.isArray(record.reminderList)
       ? record.reminderList.map(normalizeReminder).filter((item): item is Reminder => item !== null)
       : defaults.reminderList,
+    // 旧JSONにはない
+    repeats: defaults.repeats,
+    entries: defaults.entries,
     handledEvents: Array.isArray(record.handledEvents)
       ? record.handledEvents.map(asRecord).map(({ key, createdAt }) => ({
           key: asString(key, ''),

@@ -17,6 +17,13 @@ import {
 
 const legacyFixture = fileURLToPath(new URL('fixtures/legacy-memory.json', import.meta.url))
 
+const NOTE = {
+  eventId: 'event',
+  eventPubkey: 'author',
+  eventKind: 42,
+  eventTags: [['e', 'root', '', 'root']],
+}
+
 const directories: string[] = []
 const stores: SqliteMemoryStore[] = []
 
@@ -60,9 +67,24 @@ describe('SqliteMemoryStore', () => {
             content: 'remind me',
           },
         ],
+        repeats: [
+          { ...NOTE, rule: { weekdays: [1, 4] }, hour: 8, minute: 30, nextAt: 11, content: 'r' },
+          { ...NOTE, rule: { monthDay: 31 }, hour: 0, minute: 0, nextAt: 12, content: '' },
+        ],
+        entries: [
+          { ...NOTE, kind: 'todo', number: 4, dueAt: 13, reminded: true, content: 'a\nb' },
+          { ...NOTE, kind: 'memo', number: 1, reminded: false, content: 'メモ' },
+        ],
       },
       users: new Map([
         ['plain', { ...createDefaultUserState(), counter: 2 }],
+        [
+          'person',
+          {
+            ...createDefaultUserState(),
+            person: { noticeShown: true, lastTodo: 4, lastMemo: 1, lastTalkAt: 14 },
+          },
+        ],
         [
           'bonus',
           {
@@ -81,6 +103,28 @@ describe('SqliteMemoryStore', () => {
     writer.close()
 
     assert.deepEqual(openStore(file).load(), state)
+  })
+
+  it('前の版が利用者の表を書き直しても、todoの番号とお知らせ済みの印は残る', () => {
+    const file = join(temporaryDirectory(), 'memory.sqlite')
+    const person = { noticeShown: true, lastTodo: 4, lastMemo: 1, lastTalkAt: 14 }
+    const store = openStore(file)
+    const state = store.load()
+    state.users.set('person', { ...createDefaultUserState(), person })
+    store.save(state)
+    store.close()
+    const database = new DatabaseSync(file)
+    assert.deepEqual({ ...database.prepare('PRAGMA user_version').get() }, { user_version: 1 })
+    database.exec('DELETE FROM users')
+    database.close()
+
+    const reopened = openStore(file)
+    const loaded = reopened.load()
+    assert.deepEqual(loaded.users.get('person'), { ...createDefaultUserState(), person })
+    delete loaded.users.get('person')!.person
+    reopened.save(loaded)
+    reopened.close()
+    assert.equal(openStore(file).load().users.size, 0)
   })
 
   it('記録のない利用者は保存せず、待ち時間の残る利用者は保存する', () => {

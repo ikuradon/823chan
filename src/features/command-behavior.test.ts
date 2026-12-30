@@ -174,7 +174,7 @@ describe('command behavior', () => {
     assert.match(message, /やぶみちゃんです/)
     assert.match(message, /\(ping\|count/)
     // 前の版は20行。見出しと新しいcommandを足しても、数行の増加にとどめる
-    assert.ok(message.split('\n').length <= 25, message)
+    assert.ok(message.split('\n').length <= 27, message)
   })
 
   it('天気を聞く言い方から場所と日を読み、天気図は天気図で答える', async () => {

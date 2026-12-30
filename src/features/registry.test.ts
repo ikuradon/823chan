@@ -61,6 +61,8 @@ describe('command registry', () => {
         'jpy-conversion',
         'usd-conversion',
         'reminder',
+        'todo',
+        'memo',
         'location',
         'location-alias',
         'weather',
@@ -146,6 +148,17 @@ describe('command registry', () => {
       ['次の祝日はいつ？', ['holiday']],
       ['GWまであと何日', ['holiday']],
       ['やぶみちゃん、こどもの日まで何日？', ['holiday']],
+      ['remind 毎週月曜の8時 ゴミ出し', ['reminder']],
+      ['毎週月曜の8時に教えて ゴミ出し', ['reminder']],
+      ['毎朝7時に起こして', ['reminder']],
+      ['todo', ['todo']],
+      ['TODO: 牛乳を買う', ['todo']],
+      ['やぶみちゃん todo1できた！', ['todo']],
+      ['todo 1 できた', ['todo']],
+      ['メモ', ['memo']],
+      ['メモ 探して 型番', ['memo']],
+      ['メモ したいことリスト', ['memo']],
+      ['メモ とても大事な話', ['memo']],
       ['わたしのデータ', ['personal-data']],
       ['私のデータを教えて！', ['personal-data']],
       ['わたしを忘れて', ['forget-me']],
@@ -166,6 +179,8 @@ describe('command registry', () => {
   it('会話の中の似た言葉には、新しいcommandは反応しない', () => {
     const added = [
       'reminder',
+      'todo',
+      'memo',
       'choose',
       'order',
       'nostr-id',
@@ -224,6 +239,48 @@ describe('command registry', () => {
       '45分に教えて',
       '選んで よかった です',
       '順番 が 大事',
+      ...['todoって何？', 'todoリスト作った', '今日のtodo終わった', 'todoが多い', 'todo は 大事'],
+      ...[
+        'todo ありがとう！',
+        'todoアプリ',
+        'todo2つ',
+        'my todo list',
+        'todos',
+        'できた！',
+        '1 できた',
+      ],
+      ...[
+        'ケーキできた',
+        'メモした',
+        'メモ帳買った',
+        'メモ取っといて',
+        'メモ して',
+        'メモ ありがとう',
+      ],
+      ...[
+        'メモ とって！',
+        'これメモしといて',
+        '買い物メモ',
+        'メモリ増やした',
+        'メモメモ',
+        'memory 足りない',
+      ],
+      ...[
+        'メモ って便利',
+        'メモ、よろしく',
+        '毎週',
+        '毎週楽しみ',
+        '毎週月曜は憂鬱',
+        '毎週月曜 ゴミ出し',
+      ],
+      ...[
+        '毎日教えて',
+        '毎朝起こして',
+        '毎朝7時に起きてる',
+        '毎日7時に教えてくれた',
+        '毎月10日は給料日',
+      ],
+      ...['平日の8時に集合', '平日つらい', '毎週月曜の8時', '毎日お知らせして'],
     ]) {
       const names = commands.filter((command) => command.match(content)).map(({ name }) => name)
       assert.deepEqual(
@@ -236,7 +293,18 @@ describe('command registry', () => {
 
   it('長い文でも、すぐに見分け終える', () => {
     const heads = ['', 'a', 'remind ', 'わたしを忘れて', 'わたしのデータ', '選んで', '順番 ']
-    heads.push('これなに', '次の祝日', 'GWまであと', 'unixtime ', '明日の7時に', '10分後に教えて')
+    heads.push(
+      'これなに',
+      '次の祝日',
+      'GWまであと',
+      'unixtime ',
+      'todo ',
+      'メモ ',
+      'メモ 1',
+      '毎週月',
+      '明日の7時に',
+      '10分後に教えて'
+    )
     for (const head of heads) {
       for (const filler of [
         ' ',

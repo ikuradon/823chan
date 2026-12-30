@@ -11,6 +11,7 @@ import { createAccessPersonalData } from '@/features/access/commands.js'
 import { basicPersonalData, createBasicCommands } from '@/features/basic/commands.js'
 import { createCalendarCommands } from '@/features/calendar/commands.js'
 import { createChoiceCommands } from '@/features/choice/commands.js'
+import { createEntryCommands, entryPersonalData } from '@/features/entries/commands.js'
 import { createNostrIdCommands } from '@/features/nostr-id/commands.js'
 import { createPersonalDataCommands } from '@/features/personal-data/commands.js'
 import { reminderPersonalData } from '@/features/reminder/commands.js'
@@ -313,6 +314,7 @@ describe('わたしのデータ', () => {
     const sources: PersonalDataSource[] = [
       basicPersonalData,
       reminderPersonalData,
+      entryPersonalData,
       createAccessPersonalData({
         get: async (key) => {
           fail()
@@ -393,7 +395,7 @@ describe('わたしのデータ', () => {
     const { ask: request, other, saves, store, system, user } = harness({ store: records() })
     assert.equal(
       await request('わたしを忘れて'),
-      'あなたのカウント、ログボ、リマインダ、通知の設定、許可証を全部消します！\n' +
+      'あなたのカウント、ログボ、リマインダ、todo、メモ、番号とお知らせ済みの印、通知の設定、許可証を全部消します！\n' +
         '許可証も終わるので、国外からは書き込めなくなります…\n' +
         '公開された投稿、動作の記録(log)、10分で消える待ち時間の記録は残ります。\n' +
         '元には戻せません！\n' +
@@ -406,6 +408,37 @@ describe('わたしのデータ', () => {
     assert.deepEqual(system.reminderList, [other])
     assert.deepEqual([...store.keys()], [`passport-${'03'.repeat(32)}`])
     assert.deepEqual(saves, [1])
+  })
+
+  it('todo、メモ、くり返しも数え、全部消して、お知らせからやり直す', async () => {
+    const { ask: request, system, user } = harness()
+    const entryCommands = createEntryCommands({
+      logger: { info: () => undefined, error: () => undefined },
+    })
+    const add = () => ask(entryCommands, 'todo 牛乳', { system, user })
+    assert.match(await add(), /だれでも読めます/)
+    assert.doesNotMatch(await add(), /だれでも読めます/)
+    await ask(entryCommands, 'メモ 鍵', { system, user })
+    const [entry] = system.entries
+    const repeat = { ...entry!, rule: { weekdays: [1] }, hour: 8, minute: 0, nextAt: 0 }
+    const others = { eventPubkey: '03'.repeat(32) }
+    system.repeats = [repeat, { ...repeat, ...others }]
+    system.entries = [...system.entries, { ...entry!, ...others }]
+    assert.match(
+      await request('わたしのデータ'),
+      /リマインダ 2件、くり返しのリマインダ 1件、todo 2件、メモ 1件、番号とお知らせ済みの印です！/
+    )
+    const before = [...system.entries]
+    await request('わたしを忘れて はい', {
+      saveState: () => {
+        throw new Error('disk full')
+      },
+    })
+    assert.deepEqual([system.entries, user.person?.lastTodo], [before, 2])
+    await request('わたしを忘れて はい')
+    assert.deepEqual([system.entries.length, system.repeats.length], [1, 1])
+    assert.equal(user.person, undefined)
+    assert.match(await add(), /^todo 1番.*\n※ここへの投稿とわたしの答えは、だれでも読めます/)
   })
 
   it('保存できなければ、何も消さずに元に戻す', async () => {
@@ -428,7 +461,7 @@ describe('わたしのデータ', () => {
     )
     assert.equal(
       await request('わたしを忘れて はい'),
-      'カウント、ログボ、リマインダは消しました。\n通知の設定と許可証は、いま消せませんでした…\n' +
+      'カウント、ログボ、リマインダ、todo、メモ、番号とお知らせ済みの印は消しました。\n通知の設定と許可証は、いま消せませんでした…\n' +
         '少し待ってから、もう一度「わたしを忘れて はい」と送ってください！'
     )
     assert.equal(user.counter, 0)

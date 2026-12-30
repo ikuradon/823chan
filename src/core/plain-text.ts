@@ -32,6 +32,44 @@ export function toPlainText(text: string, maxLength: number): string {
   return /[\p{L}\p{N}\p{P}\p{S}]/u.test(safe) ? safe : ''
 }
 
+/** 見た目の文字数（絵文字も1つ）が `limit` を超えるか。超えたところで数えるのをやめる。 */
+export function isLongerThan(text: string, limit: number): boolean {
+  const counted = Iterator.from(graphemes.segment(text)).take(limit + 1)
+  return counted.toArray().length > limit
+}
+
+/** 覚えておく文。改行は残し、空の行と見えない文字を除く。linkなどは書かれたとおり残す。 */
+export function toStoredText(text: string): string {
+  return text
+    .toWellFormed()
+    .normalize('NFC')
+    .split(/[\n\r\u2028\u2029]+/)
+    .map((line) => removeInvisible(line).trim())
+    .filter((line) => line !== '')
+    .join('\n')
+}
+
+const ID =
+  /(?:nostr:\s*)*((?:npub|nsec|note|nevent|nprofile|naddr|nrelay|lnurl|lnbc)1[02-9ac-hj-np-z]{4}|cashu[a-z][\w-]{4})[\w-]+/gi
+
+/**
+ * 本人の文を、botの投稿に載せる形にする。言葉は残し、link・引用・hashtagとしては働かない形に変える。
+ * 「https://example.com/ #タグ」は「https：//example．com/ # タグ」になる。
+ */
+export function toInactiveText(text: string): string {
+  return text
+    .replace(ID, '$1…')
+    .replaceAll('://', '：//')
+    .replace(/\b(nostr|mailto|lightning|bitcoin|tel|data|javascript|magnet):/gi, '$1：')
+    .replace(/(?<=[\p{L}\p{N}-])\.(?=\p{L})/gu, '．')
+    .replace(/([#＃])(?=[^\s#＃])/g, '$1 ')
+}
+
+/** 1行にして、`maxLength` 文字までにする。 */
+export function toInactiveLine(text: string, maxLength: number): string {
+  return shorten(toInactiveText(text).replace(/\s+/g, ' '), maxLength)
+}
+
 /** 改行は空白にし、見えない文字と文字の向きを変える文字を除く。絵文字をつなぐ文字は残す。 */
 function removeInvisible(name: string): string {
   const visible = name

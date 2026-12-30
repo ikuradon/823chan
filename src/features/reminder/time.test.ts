@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { formatRepeat } from '@/features/reminder/repeat.js'
 import { formatReminderTime, readReminderRequest } from '@/features/reminder/time.js'
 
 /** 水曜の夜。来年の元日は金曜。 */
@@ -14,7 +15,9 @@ function check(now: string, cases: readonly Case[]): void {
     const result =
       reading.status === 'unclear'
         ? `? ${reading.hint.split('\n')[0]}`
-        : `${reading.status === 'past' ? '過去 ' : ''}${formatReminderTime(reading.at)}`
+        : reading.status === 'repeat'
+          ? formatRepeat(reading)
+          : `${reading.status === 'past' ? '過去 ' : ''}${formatReminderTime(reading.at)}`
     assert.equal(result, expected, `${text} (${now})`)
     if (content !== undefined) assert.equal(actual, content, text)
   }
@@ -187,7 +190,7 @@ describe('リマインダの日時', () => {
       ['明日の午前12時', NO_TIME],
       ['明日の30時', NO_TIME],
       ['明日の7時70分', NO_TIME],
-      ['毎朝7時', UNREADABLE],
+      ['毎朝7時', '毎日 07:00'],
       ['10分おき', UNREADABLE],
       ['10分ごと', UNREADABLE],
       ['7時10分前', UNREADABLE],

@@ -8,7 +8,12 @@ import { npubEncode } from 'nostr-tools/nip19'
 import { finalizeEvent } from 'nostr-tools/pure'
 
 import { defineCommand } from '@/core/command.js'
-import { type BotState, createDefaultSystemState, normalizeSystemState } from '@/core/state.js'
+import {
+  type BotState,
+  createDefaultSystemState,
+  createDefaultUserState,
+  normalizeSystemState,
+} from '@/core/state.js'
 import {
   JOB_SCHEDULES,
   registerJobs,
@@ -179,6 +184,29 @@ describe('eventの受付', () => {
     assert.deepEqual(system.handledEvents, [{ key: 'later', createdAt: 5_000 }])
     assert.ok(claimEvent(system, 'past', { created_at: 4_998 }, 4_999))
     assert.equal(system.handledEvents.length, 1)
+  })
+
+  it('くり返しのリマインダがある人だけ、話しかけた時刻を残す', async () => {
+    const { state, start } = subscriptionHarness()
+    const person = { noticeShown: true, lastTodo: 0, lastMemo: 0, lastTalkAt: 1 }
+    const repeat = {
+      eventId: 'r',
+      eventPubkey: 'a',
+      eventKind: 1,
+      eventTags: [],
+      rule: { weekdays: [1] },
+      hour: 8,
+      minute: 0,
+      nextAt: 0,
+      content: '',
+    }
+    state.system.repeats = [repeat]
+    for (const pubkey of ['a', 'b']) {
+      state.users.set(pubkey, { ...createDefaultUserState(), person })
+      await start().command({ id: pubkey, pubkey, content: 'ありがとう', created_at: 1_000 })
+    }
+    assert.equal(state.users.get('a')?.person?.lastTalkAt, 1_000)
+    assert.equal(state.users.get('b')?.person?.lastTalkAt, 1)
   })
 
   it('自分の投稿のcommandには答えない', async () => {

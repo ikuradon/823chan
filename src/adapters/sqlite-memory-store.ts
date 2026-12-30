@@ -6,14 +6,18 @@ import { parseLegacyMemory } from '@/adapters/file-memory-store.js'
 import {
   type BotState,
   createDefaultSystemState,
+  createDefaultUserState,
+  type Entry,
   hasUserRecord,
   normalizeSystemState,
   normalizeUserState,
   type Reminder,
+  type RepeatingReminder,
   type UserState,
 } from '@/core/state.js'
 import type { MemoryStore } from '@/ports/memory-store.js'
 
+/** 前の版は、知らない表に触らない。表を足すだけなら上げなくてよい（上げると前の版が起動しない）。 */
 const SCHEMA_VERSION = 1
 /** metaに置くので、表の形もschema versionも変わらず、前の版でもそのまま読める。 */
 const HANDLED_EVENTS_KEY = 'handled_events'
@@ -58,6 +62,38 @@ CREATE TABLE IF NOT EXISTS users (
   consecutive_login_count REAL,
   total_login_count REAL
 );
+CREATE TABLE IF NOT EXISTS repeating_reminders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  weekdays TEXT NOT NULL,
+  month_day INTEGER,
+  hour INTEGER NOT NULL,
+  minute INTEGER NOT NULL,
+  next_at REAL NOT NULL,
+  event_id TEXT NOT NULL,
+  event_pubkey TEXT NOT NULL,
+  event_kind INTEGER NOT NULL,
+  event_tags TEXT NOT NULL,
+  content TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  due_at REAL,
+  reminded INTEGER NOT NULL,
+  event_id TEXT NOT NULL,
+  event_pubkey TEXT NOT NULL,
+  event_kind INTEGER NOT NULL,
+  event_tags TEXT NOT NULL,
+  content TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS people (
+  pubkey TEXT PRIMARY KEY,
+  notice_shown INTEGER NOT NULL,
+  last_todo INTEGER NOT NULL,
+  last_memo INTEGER NOT NULL,
+  last_talk_at REAL NOT NULL
+);
 `
 
 interface SystemRow {
@@ -71,14 +107,40 @@ interface SystemRow {
   status_timer: number
 }
 
-interface ReminderRow {
+interface NoteRow {
   id: number
-  remind_at: number
   event_id: string
   event_pubkey: string
   event_kind: number
   event_tags: string
   content: string
+}
+
+interface ReminderRow extends NoteRow {
+  remind_at: number
+}
+
+interface RepeatingReminderRow extends NoteRow {
+  weekdays: string
+  month_day: number | null
+  hour: number
+  minute: number
+  next_at: number
+}
+
+interface EntryRow extends NoteRow {
+  kind: string
+  number: number
+  due_at: number | null
+  reminded: number
+}
+
+interface PersonRow {
+  pubkey: string
+  notice_shown: number
+  last_todo: number
+  last_memo: number
+  last_talk_at: number
 }
 
 interface UserRow {
@@ -91,6 +153,15 @@ interface UserRow {
   total_login_count: number | null
 }
 
+type RowId = number | bigint
+
+/** 保存してあるものと、その行のid。 */
+interface SavedRows {
+  reminders: ReadonlyMap<Reminder, RowId>
+  repeats: ReadonlyMap<RepeatingReminder, RowId>
+  entries: ReadonlyMap<Entry, RowId>
+}
+
 /**
  * BotStateをSQLiteに保存するMemoryStore。
  *
@@ -99,8 +170,8 @@ interface UserRow {
  */
 export class SqliteMemoryStore implements MemoryStore {
   private database: DatabaseSync | undefined
-  /** 保存してある予定と、その行のid。まだ読み書きしていなければundefined。 */
-  private savedReminders: ReadonlyMap<Reminder, number | bigint> | undefined
+  /** まだ読み書きしていなければundefined。 */
+  private saved: SavedRows | undefined
 
   constructor(
     private readonly databaseFile: string,
@@ -144,7 +215,7 @@ export class SqliteMemoryStore implements MemoryStore {
   }
 
   close(): void {
-    this.savedReminders = undefined
+    this.saved = undefined
     this.database?.close()
     this.database = undefined
   }
@@ -203,7 +274,14 @@ export class SqliteMemoryStore implements MemoryStore {
     const reminderRows = database
       .prepare('SELECT * FROM reminders ORDER BY id')
       .all() as unknown as ReminderRow[]
+    const repeatRows = database
+      .prepare('SELECT * FROM repeating_reminders ORDER BY id')
+      .all() as unknown as RepeatingReminderRow[]
+    const entryRows = database
+      .prepare('SELECT * FROM entries ORDER BY id')
+      .all() as unknown as EntryRow[]
     const userRows = database.prepare('SELECT * FROM users').all() as unknown as UserRow[]
+    const personRows = database.prepare('SELECT * FROM people').all() as unknown as PersonRow[]
 
     const system = normalizeSystemState(
       systemRow === undefined
@@ -233,6 +311,24 @@ export class SqliteMemoryStore implements MemoryStore {
           }
     )
 
+    system.repeats = repeatRows.map((row) => ({
+      ...noteFields(row),
+      rule:
+        row.month_day === null
+          ? { weekdays: [...row.weekdays].map(Number) }
+          : { monthDay: row.month_day },
+      hour: row.hour,
+      minute: row.minute,
+      nextAt: row.next_at,
+    }))
+    system.entries = entryRows.map((row) => ({
+      ...noteFields(row),
+      kind: row.kind === 'todo' ? 'todo' : 'memo',
+      number: row.number,
+      ...(row.due_at === null ? {} : { dueAt: row.due_at }),
+      reminded: row.reminded !== 0,
+    }))
+
     const users = new Map<string, UserState>()
     for (const row of userRows) {
       users.set(
@@ -254,9 +350,22 @@ export class SqliteMemoryStore implements MemoryStore {
       )
     }
 
-    this.savedReminders = new Map(
-      system.reminderList.map((reminder, index) => [reminder, reminderRows[index]!.id])
-    )
+    for (const row of personRows) {
+      const user = users.get(row.pubkey) ?? createDefaultUserState()
+      user.person = {
+        noticeShown: row.notice_shown !== 0,
+        lastTodo: row.last_todo,
+        lastMemo: row.last_memo,
+        lastTalkAt: row.last_talk_at,
+      }
+      users.set(row.pubkey, user)
+    }
+
+    this.saved = {
+      reminders: withRowIds(system.reminderList, reminderRows),
+      repeats: withRowIds(system.repeats, repeatRows),
+      entries: withRowIds(system.entries, entryRows),
+    }
     return { system, users }
   }
 
@@ -265,15 +374,15 @@ export class SqliteMemoryStore implements MemoryStore {
     database.exec('BEGIN IMMEDIATE')
     try {
       writeSystem(database, state)
-      const savedReminders = writeReminders(
-        database,
-        state.system.reminderList,
-        this.savedReminders
-      )
+      const saved: SavedRows = {
+        reminders: writeReminders(database, state.system.reminderList, this.saved?.reminders),
+        repeats: writeRepeats(database, state.system.repeats, this.saved?.repeats),
+        entries: writeEntries(database, state.system.entries, this.saved?.entries),
+      }
       writeUsers(database, state.users)
       extra?.(database)
       database.exec('COMMIT')
-      this.savedReminders = savedReminders
+      this.saved = saved
     } catch (error) {
       database.exec('ROLLBACK')
       throw error
@@ -312,29 +421,55 @@ function parseHandledEvents(value: string | undefined): unknown {
   }
 }
 
-/** 増えた予定と消えた予定だけを書く。予定は作ったあと書き換えないので、同じobjectなら同じ内容。 */
+function noteFields(row: NoteRow) {
+  return {
+    eventId: row.event_id,
+    eventPubkey: row.event_pubkey,
+    eventKind: row.event_kind,
+    eventTags: JSON.parse(row.event_tags) as string[][],
+    content: row.content,
+  }
+}
+
+function withRowIds<T>(items: readonly T[], rows: readonly { id: number }[]): Map<T, RowId> {
+  return new Map(items.map((item, index) => [item, rows[index]!.id]))
+}
+
+/** 増えたものと消えたものだけを書く。作ったあとは書き換えないので、同じobjectなら同じ内容。 */
+function writeRows<T>(
+  database: DatabaseSync,
+  table: 'reminders' | 'repeating_reminders' | 'entries',
+  items: readonly T[],
+  saved: ReadonlyMap<T, RowId> | undefined,
+  insert: (item: T) => RowId
+): Map<T, RowId> {
+  if (saved === undefined) {
+    database.exec(`DELETE FROM ${table}`)
+  } else {
+    const current = new Set(items)
+    const remove = database.prepare(`DELETE FROM ${table} WHERE id = ?`)
+    for (const [item, id] of saved) {
+      if (!current.has(item)) remove.run(id)
+    }
+  }
+  return new Map(items.map((item) => [item, saved?.get(item) ?? insert(item)]))
+}
+
 function writeReminders(
   database: DatabaseSync,
   reminders: readonly Reminder[],
-  saved: ReadonlyMap<Reminder, number | bigint> | undefined
-): Map<Reminder, number | bigint> {
-  if (saved === undefined) {
-    database.exec('DELETE FROM reminders')
-  } else {
-    const current = new Set(reminders)
-    const remove = database.prepare('DELETE FROM reminders WHERE id = ?')
-    for (const [reminder, id] of saved) {
-      if (!current.has(reminder)) remove.run(id)
-    }
-  }
+  saved: ReadonlyMap<Reminder, RowId> | undefined
+): Map<Reminder, RowId> {
   const insert = database.prepare(
     `INSERT INTO reminders (remind_at, event_id, event_pubkey, event_kind, event_tags, content)
      VALUES (?, ?, ?, ?, ?, ?)`
   )
-  const result = new Map<Reminder, number | bigint>()
-  for (const reminder of reminders) {
-    const id =
-      saved?.get(reminder) ??
+  return writeRows(
+    database,
+    'reminders',
+    reminders,
+    saved,
+    (reminder) =>
       insert.run(
         reminder.remindAt,
         reminder.eventId,
@@ -343,13 +478,78 @@ function writeReminders(
         JSON.stringify(reminder.eventTags),
         reminder.content
       ).lastInsertRowid
-    result.set(reminder, id)
-  }
-  return result
+  )
+}
+
+function writeRepeats(
+  database: DatabaseSync,
+  repeats: readonly RepeatingReminder[],
+  saved: ReadonlyMap<RepeatingReminder, RowId> | undefined
+): Map<RepeatingReminder, RowId> {
+  const insert = database.prepare(
+    `INSERT INTO repeating_reminders
+      (weekdays, month_day, hour, minute, next_at,
+       event_id, event_pubkey, event_kind, event_tags, content)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  return writeRows(
+    database,
+    'repeating_reminders',
+    repeats,
+    saved,
+    (repeat) =>
+      insert.run(
+        (repeat.rule.weekdays ?? []).join(''),
+        repeat.rule.monthDay ?? null,
+        repeat.hour,
+        repeat.minute,
+        repeat.nextAt,
+        repeat.eventId,
+        repeat.eventPubkey,
+        repeat.eventKind,
+        JSON.stringify(repeat.eventTags),
+        repeat.content
+      ).lastInsertRowid
+  )
+}
+
+function writeEntries(
+  database: DatabaseSync,
+  entries: readonly Entry[],
+  saved: ReadonlyMap<Entry, RowId> | undefined
+): Map<Entry, RowId> {
+  const insert = database.prepare(
+    `INSERT INTO entries
+      (kind, number, due_at, reminded, event_id, event_pubkey, event_kind, event_tags, content)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  return writeRows(
+    database,
+    'entries',
+    entries,
+    saved,
+    (entry) =>
+      insert.run(
+        entry.kind,
+        entry.number,
+        entry.dueAt ?? null,
+        entry.reminded ? 1 : 0,
+        entry.eventId,
+        entry.eventPubkey,
+        entry.eventKind,
+        JSON.stringify(entry.eventTags),
+        entry.content
+      ).lastInsertRowid
+  )
 }
 
 function writeUsers(database: DatabaseSync, users: Map<string, UserState>): void {
   database.exec('DELETE FROM users')
+  database.exec('DELETE FROM people')
+  const insertPerson = database.prepare(
+    `INSERT INTO people (pubkey, notice_shown, last_todo, last_memo, last_talk_at)
+     VALUES (?, ?, ?, ?, ?)`
+  )
   const insert = database.prepare(
     `INSERT INTO users
       (pubkey, counter, failed_timer, info_timer,
@@ -366,6 +566,10 @@ function writeUsers(database: DatabaseSync, users: Map<string, UserState>): void
       user.loginBonus?.consecutiveLoginCount ?? null,
       user.loginBonus?.totalLoginCount ?? null
     )
+    if (user.person !== undefined) {
+      const { noticeShown, lastTodo, lastMemo, lastTalkAt } = user.person
+      insertPerson.run(pubkey, noticeShown ? 1 : 0, lastTodo, lastMemo, lastTalkAt)
+    }
   }
 }
 
