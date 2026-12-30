@@ -50,6 +50,23 @@ describe('StrfryRelayQuery', () => {
     await assert.rejects(query.scan({}), /timeout/)
   })
 
+  it('定時の集計は、commandの待ちが上限でも先に動く', async () => {
+    const started: string[] = []
+    const query = new StrfryRelayQuery('/strfry', async (_, [, filter]) => {
+      started.push(filter ?? '')
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      return { stdout: '1\n' }
+    })
+    const others = Promise.allSettled(
+      Array.from({ length: 100 }, () => query.count({ kinds: [1] }))
+    )
+    assert.equal(await query.beforeOthers().count({ kinds: [7] }), 1)
+
+    assert.equal(started.indexOf('{"kinds":[7]}'), 4)
+    const refused = (await others).filter(({ status }) => status === 'rejected')
+    assert.equal(refused.length, 100 - 4 - 80)
+  })
+
   it('既定のexecutorは16 MiBを超えるscan出力も読み切る', async () => {
     const directory = mkdtempSync(join(tmpdir(), '823chan-strfry-'))
     try {

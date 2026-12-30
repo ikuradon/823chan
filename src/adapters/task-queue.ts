@@ -11,23 +11,25 @@ export interface TaskQueueOptions {
 export class TaskQueue {
   private running = 0
   private readonly waiting: (() => void)[] = []
+  private readonly waitingFirst: (() => void)[] = []
 
   constructor(private readonly options: TaskQueueOptions) {}
 
-  async run<T>(task: () => Promise<T>): Promise<T> {
+  /** `first` のtaskは待ち行列の上限に関係なく受け付け、ほかより先に動かす。 */
+  async run<T>(task: () => Promise<T>, first = false): Promise<T> {
     if (this.running >= this.options.concurrency) {
-      if (this.waiting.length >= this.options.maxWaiting) {
+      if (!first && this.waiting.length >= this.options.maxWaiting) {
         throw new ServiceBusyError()
       }
       // 終わったtaskが枠を渡してくれるので、runningは増やさない
-      await new Promise<void>((resolve) => this.waiting.push(resolve))
+      await new Promise<void>((resolve) => (first ? this.waitingFirst : this.waiting).push(resolve))
     } else {
       this.running += 1
     }
     try {
       return await task()
     } finally {
-      const next = this.waiting.shift()
+      const next = this.waitingFirst.shift() ?? this.waiting.shift()
       if (next === undefined) {
         this.running -= 1
       } else {

@@ -6,7 +6,7 @@ import { verifyEvent } from 'nostr-tools/pure'
 
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
 import { greetingMessage } from '@/features/basic/commands.js'
-import type { RelayQuery } from '@/ports/external-services.js'
+import { ServiceBusyError, type RelayQuery } from '@/ports/external-services.js'
 
 export interface UserEventCount {
   pubkey: string
@@ -20,7 +20,13 @@ interface PeriodCounts {
   total: number
 }
 
+const STATUS_LIFETIME_SECONDS = 10 * 60
+const BUSY_MESSAGE = '集計が混み合っています…\n少し待ってからもう一度試してください！'
+
 export function createRelayStatsCommands(relayQuery: RelayQuery): CommandDefinition[] {
+  /** 集計中か、集計済みの `status` の答え。期限までは誰が聞いても同じものを返す。 */
+  let sharedStatus: { message: Promise<string>; expiresAt: number } | undefined
+
   return [
     defineCommand({
       name: 'user-info',
@@ -39,29 +45,18 @@ export function createRelayStatsCommands(relayQuery: RelayQuery): CommandDefinit
           return 'handled'
         }
 
-        const metadata = await relayQuery.metadata(context.event.pubkey)
-        const displayName = metadata === null ? undefined : getDisplayName(metadata)
-        const greeting =
-          displayName === undefined
-            ? `${greetingMessage(context.clock.now())} (まだkind:0を受信していません)`
-            : `${greetingMessage(context.clock.now())} ${displayName}さん！`
-        const now = context.clock.now()
-        const [notes, reposts, reactions, allEvents] = await Promise.all([
-          countPeriods(relayQuery, { authors: [context.event.pubkey], kinds: [1] }, now),
-          countPeriods(relayQuery, { authors: [context.event.pubkey], kinds: [6] }, now),
-          countPeriods(relayQuery, { authors: [context.event.pubkey], kinds: [7] }, now),
-          countPeriods(relayQuery, { authors: [context.event.pubkey] }, now),
-        ])
-
-        await context.reply(
-          `${greeting}\n` +
-            'やぶみが把握しているあなたのイベントは以下の通りです。 (day, week, month, total)\n' +
-            `投稿(kind: 1): ${formatPeriodCounts(notes)}\n` +
-            `リポスト(kind: 6): ${formatPeriodCounts(reposts)}\n` +
-            `リアクション(kind: 7): ${formatPeriodCounts(reactions)}\n` +
-            `全てのイベント: ${formatPeriodCounts(allEvents)}`
-        )
+        // 集計が終わる前に続けて頼まれても、もう一度は始めない
+        const previousTimer = context.user.infoTimer
         context.user.infoTimer = context.clock.unixTime()
+        try {
+          await context.reply(
+            await createUserInfo(relayQuery, context.event.pubkey, context.clock.now())
+          )
+        } catch (error) {
+          context.user.infoTimer = previousTimer
+          if (!(error instanceof ServiceBusyError)) throw error
+          await context.reply(BUSY_MESSAGE)
+        }
         return 'handled'
       },
     }),
@@ -73,52 +68,88 @@ export function createRelayStatsCommands(relayQuery: RelayQuery): CommandDefinit
       },
       match: regexMatch(/(\bstatus\b|ステータス)/i),
       handle: async (context) => {
-        const cooldownSeconds = 5 * 60
-        const elapsed = context.clock.unixTime() - context.system.statusTimer
-        if (elapsed < cooldownSeconds) {
-          await context.reply(
-            `しばらく経ってからもう一度実行してください…\nCooldown: ${cooldownSeconds - elapsed}`
-          )
-          return 'handled'
+        const now = context.clock.unixTime()
+        if (sharedStatus === undefined || now >= sharedStatus.expiresAt) {
+          context.system.statusTimer = now
+          const created = {
+            message: createRelayStatus(relayQuery, context.clock.now()),
+            expiresAt: now + STATUS_LIFETIME_SECONDS,
+          }
+          sharedStatus = created
+          created.message.catch(() => {
+            if (sharedStatus === created) sharedStatus = undefined
+          })
         }
-
-        const now = context.clock.now()
-        const recentNotes = await relayQuery.scan({
-          kinds: [1],
-          since: getUnixTime(subDays(now, 1)),
-        })
-        const users = countUserEvents(recentNotes)
-        const [metadata, notes, reposts, reactions, allEvents] = await Promise.all([
-          countPeriods(relayQuery, { kinds: [0] }, now),
-          countPeriods(relayQuery, { kinds: [1] }, now),
-          countPeriods(relayQuery, { kinds: [6] }, now),
-          countPeriods(relayQuery, { kinds: [7] }, now),
-          countPeriods(relayQuery, {}, now),
-        ])
-        const thresholds = [1, 2, 10, 50, 100]
-          .map(
-            (minimum) =>
-              `直近24時間でノート(kind: 1)を${minimum}回以上投稿したユーザー数は${
-                users.filter((user) => user.count >= minimum).length
-              }でした！`
-          )
-          .join('\n')
-
-        await context.reply(
-          'やぶみリレーの統計情報です！\n' +
-            `${thresholds}\n\n` +
-            '全てのユーザーのイベントは以下の通りです。 (day, week, month, total)\n' +
-            `メタデータ(kind: 0): ${formatPeriodCounts(metadata)}\n` +
-            `投稿(kind: 1): ${formatPeriodCounts(notes)}\n` +
-            `リポスト(kind: 6): ${formatPeriodCounts(reposts)}\n` +
-            `リアクション(kind: 7): ${formatPeriodCounts(reactions)}\n` +
-            `全てのイベント: ${formatPeriodCounts(allEvents)}`
-        )
-        context.system.statusTimer = context.clock.unixTime()
+        let message: string
+        try {
+          message = await sharedStatus.message
+        } catch (error) {
+          if (!(error instanceof ServiceBusyError)) throw error
+          message = BUSY_MESSAGE
+        }
+        await context.reply(message)
         return 'handled'
       },
     }),
   ]
+}
+
+async function createUserInfo(relayQuery: RelayQuery, pubkey: string, now: Date): Promise<string> {
+  const metadata = await relayQuery.metadata(pubkey)
+  const displayName = metadata === null ? undefined : getDisplayName(metadata)
+  const greeting =
+    displayName === undefined
+      ? `${greetingMessage(now)} (まだkind:0を受信していません)`
+      : `${greetingMessage(now)} ${displayName}さん！`
+  const [notes, reposts, reactions, allEvents] = await Promise.all([
+    countPeriods(relayQuery, { authors: [pubkey], kinds: [1] }, now),
+    countPeriods(relayQuery, { authors: [pubkey], kinds: [6] }, now),
+    countPeriods(relayQuery, { authors: [pubkey], kinds: [7] }, now),
+    countPeriods(relayQuery, { authors: [pubkey] }, now),
+  ])
+
+  return (
+    `${greeting}\n` +
+    'やぶみが把握しているあなたのイベントは以下の通りです。 (day, week, month, total)\n' +
+    `投稿(kind: 1): ${formatPeriodCounts(notes)}\n` +
+    `リポスト(kind: 6): ${formatPeriodCounts(reposts)}\n` +
+    `リアクション(kind: 7): ${formatPeriodCounts(reactions)}\n` +
+    `全てのイベント: ${formatPeriodCounts(allEvents)}`
+  )
+}
+
+async function createRelayStatus(relayQuery: RelayQuery, now: Date): Promise<string> {
+  const recentNotes = await relayQuery.scan({
+    kinds: [1],
+    since: getUnixTime(subDays(now, 1)),
+  })
+  const users = countUserEvents(recentNotes)
+  const [metadata, notes, reposts, reactions, allEvents] = await Promise.all([
+    countPeriods(relayQuery, { kinds: [0] }, now),
+    countPeriods(relayQuery, { kinds: [1] }, now),
+    countPeriods(relayQuery, { kinds: [6] }, now),
+    countPeriods(relayQuery, { kinds: [7] }, now),
+    countPeriods(relayQuery, {}, now),
+  ])
+  const thresholds = [1, 2, 10, 50, 100]
+    .map(
+      (minimum) =>
+        `直近24時間でノート(kind: 1)を${minimum}回以上投稿したユーザー数は${
+          users.filter((user) => user.count >= minimum).length
+        }でした！`
+    )
+    .join('\n')
+
+  return (
+    'やぶみリレーの統計情報です！\n' +
+    `${thresholds}\n\n` +
+    '全てのユーザーのイベントは以下の通りです。 (day, week, month, total)\n' +
+    `メタデータ(kind: 0): ${formatPeriodCounts(metadata)}\n` +
+    `投稿(kind: 1): ${formatPeriodCounts(notes)}\n` +
+    `リポスト(kind: 6): ${formatPeriodCounts(reposts)}\n` +
+    `リアクション(kind: 7): ${formatPeriodCounts(reactions)}\n` +
+    `全てのイベント: ${formatPeriodCounts(allEvents)}`
+  )
 }
 
 export function countUserEvents(events: readonly Event[]): UserEventCount[] {

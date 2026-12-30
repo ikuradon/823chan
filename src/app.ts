@@ -81,7 +81,7 @@ export async function main(): Promise<void> {
     publisher,
     commands,
     memoryStore: new SqliteMemoryStore(config.stateDbFile, config.memoryFile),
-    relayQuery,
+    relayQuery: relayQuery.beforeOthers(),
     currencyRates: new CoinGeckoCurrencyRateProvider(http),
     ...(healthcheck === undefined ? {} : { healthcheck }),
     ...(keyValueStore === undefined ? {} : { keyValueStore }),

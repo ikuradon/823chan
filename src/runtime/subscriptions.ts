@@ -207,6 +207,8 @@ async function handleCommandEvent(
     }
 
     const user = dependencies.state.users.get(event.pubkey) ?? createDefaultUserState()
+    // 答えている間に同じ人から次のeventが来ても、同じstateを使う
+    dependencies.state.users.set(event.pubkey, user)
     let shutdownRequested = false
     const outcome = await dispatchCommands(dependencies.commands, {
       event,
@@ -235,7 +237,6 @@ async function handleCommandEvent(
         },
       })
     }
-    dependencies.state.users.set(event.pubkey, user)
     if (shutdownRequested) {
       dependencies.requestShutdown()
     }
