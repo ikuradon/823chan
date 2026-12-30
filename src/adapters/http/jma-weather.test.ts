@@ -349,6 +349,25 @@ describe('JmaWeatherProvider forecast', () => {
     assert.deepEqual(await row('2026-12-26T05:00:00+09:00', '300', '雨'), weekly)
   })
 
+  it('季節によって週間予報の区域が県全体にまとまれば、一次細分区域の天気を残す', async () => {
+    const file = 'forecast/data/forecast/040000.json'
+    const documents = structuredClone(fixture.documents[file]) as [
+      unknown,
+      { timeSeries: { areas: { area: { code: string; name: string } }[] }[] },
+    ]
+    const [weekly] = documents[1].timeSeries
+    // 東部の行だけを残して宮城県とする
+    weekly?.areas.splice(1)
+    Object.assign(weekly?.areas[0]?.area ?? assert.fail(), { code: '040000', name: '宮城県' })
+    const rows = await rowsAt('2026-12-26T12:30:00+09:00', '宮城県白石市', '2026-12-28', {
+      [file]: documents,
+    })
+    assert.deepEqual(rows, [
+      '2026-12-28 --/-- くもり　一時　雪',
+      '週間予報: 宮城県の降水確率 40% / 仙台の気温 -1/8',
+    ])
+  })
+
   it('補う週間予報の値が欠けていれば、ある値だけを書く', async () => {
     const file = 'forecast/data/forecast/014100.json'
     const row = async (pop: string, temperature: string) => {

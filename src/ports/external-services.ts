@@ -40,7 +40,7 @@ export interface ShortForecast {
   maximumTemperature: string
   weather: string
   precipitationProbabilities: readonly string[]
-  /** 気温と降水確率のない日に補う、より広い区域の週間予報の値。 */
+  /** 気温と降水確率のない日に補う、週間予報の値。区域はたいてい聞かれた場所より広い。 */
   weekly?: WeeklySupplement
 }
 
