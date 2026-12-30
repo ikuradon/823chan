@@ -11,6 +11,9 @@ const MAX_DATE_TEXT_LENGTH = 500
 /** 新しく受け付けるときの上限。すでにある予定は、超えていても残す。 */
 const MAX_REMINDERS_PER_USER = 20
 const MAX_REMINDERS = 2_000
+/** 見た目の文字数。絵文字も1つと数える。 */
+const MAX_CONTENT_LENGTH = 200
+const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' })
 const FAILED = '正しく処理できませんでした…'
 
 export interface ReminderCommandDependencies {
@@ -112,6 +115,12 @@ export function executeReminderCommand(
     }
   }
 
+  if (isLongerThan(content, MAX_CONTENT_LENGTH)) {
+    return {
+      content: `リマインダの文は${MAX_CONTENT_LENGTH}文字までです…\n短くしてからもう一度試してください！`,
+      reminders,
+    }
+  }
   if (
     reminders.filter(({ eventPubkey }) => eventPubkey === event.pubkey).length >=
     MAX_REMINDERS_PER_USER
@@ -139,6 +148,12 @@ export function executeReminderCommand(
       },
     ],
   }
+}
+
+/** 長い文でも、上限を超えたところで数えるのをやめる。 */
+function isLongerThan(text: string, limit: number): boolean {
+  const counted = Iterator.from(graphemes.segment(text)).take(limit + 1)
+  return counted.toArray().length > limit
 }
 
 function decodeEventId(value: string): string {

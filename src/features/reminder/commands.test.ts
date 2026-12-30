@@ -54,8 +54,24 @@ describe('reminder command', () => {
     assert.equal(await ask('remind tomorrow 7:00'), ACCEPTED)
   })
 
+  it('文は見た目で200文字まで受け付け、長ければ切らずに断る', async () => {
+    const { ask, system, saves } = harness()
+    const refused = 'リマインダの文は200文字までです…\n短くしてからもう一度試してください！'
+    for (const character of ['あ', '🎉', '👨‍👩‍👧', '👍🏽', '🇯🇵', 'か゚']) {
+      const text = character.repeat(200)
+      assert.equal(await ask(`remind tomorrow 7:00!!!${text}`), ACCEPTED)
+      assert.equal(system.reminderList.at(-1)?.content, text)
+      assert.equal(await ask(`remind tomorrow 7:00!!!${text}${character}`), refused)
+    }
+    assert.equal(system.reminderList.length, 6)
+    assert.equal(saves.length, 6)
+    // 日時を読めないときの答えは変わらない
+    assert.equal(await ask(`remind なにか!!!${'あ'.repeat(201)}`), FAILED)
+  })
+
   it('上限を超えて保存されている予定も、読み込みで減らさない', async () => {
     const stored = reminders(2_500, () => 'author')
+    stored[0]!.content = 'あ'.repeat(5_000)
     const system = normalizeSystemState({ reminderList: stored })
     assert.deepEqual(system.reminderList, stored)
   })

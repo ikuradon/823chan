@@ -47,7 +47,7 @@ importしただけではBotの起動、network接続、file writeを行わない
 
 - `basic`: ping、dice、reaction、count、login bonus、time、help、unknown
 - `currency`: 通貨parse、rateの取得と使い回し、換算、message
-- `reminder`: 登録、一覧、削除。答える前に保存し、1人20件・全体2000件まで受け付ける
+- `reminder`: 登録、一覧、削除。答える前に保存し、1人20件・全体2000件・文は200文字まで受け付ける
 - `weather`: location、forecast、map、himawari、radarのmessage
 - `search`: calculator command、note検索
 - `relay-stats`: info、status（結果を10分間共有）、ranking、載せる名前の整形

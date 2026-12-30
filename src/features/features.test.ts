@@ -122,7 +122,7 @@ describe('feature pure functions', () => {
     assert.ok(performance.now() - startedAt < 3_000)
     assert.equal(long.reminders.length, 1)
 
-    const message = 'お茶'.repeat(1_000)
+    const message = 'お茶'.repeat(100)
     const { reminders } = executeReminderCommand(`tomorrow 7:00!!!${message}`, target, [], now)
     assert.equal(reminders[0]?.remindAt, Date.parse('2026-07-26T07:00:00+09:00'))
     assert.equal(reminders[0]?.content, message)
