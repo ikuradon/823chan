@@ -16,7 +16,7 @@ export interface Delivery {
   finish(now: Date, delivered: boolean): void
 }
 
-/** 次の日時からこの間に確かめたときだけ、お話がなかったとみなす。 */
+/** 次の日時の前後にこれだけつながっていたときだけ、お話がなかったとみなす。 */
 const ENDING_WINDOW_MS = 10 * 60 * 1_000
 
 /** 登録した人が、長くbotに話しかけていないか。 */
@@ -28,9 +28,13 @@ function isSilent({ users }: BotState, { eventPubkey }: RepeatingReminder, now: 
 /**
  * 最後と伝えたくり返しは、次の日時が来てもお話がなければ、送らずに終える。
  * 伝えたときには終えないので、その間に話しかけられても、伝えた文と食い違わない。
- * 次の日時にbotが動いていなければ、話しかけられていても分からないので、もう一度伝える。
+ * 次の日時のころにリレーとつながっていなければ、話しかけられていても分からないので、もう一度伝える。
  */
-export function endSilentRepeats(state: BotState, now: number): boolean {
+export function endSilentRepeats(
+  state: BotState,
+  now: number,
+  connectedAt: number | null
+): boolean {
   const { repeats } = state.system
   const kept = repeats.filter(
     (repeat) =>
@@ -38,6 +42,8 @@ export function endSilentRepeats(state: BotState, now: number): boolean {
         repeat.endingNotified &&
         repeat.nextAt <= now &&
         now - repeat.nextAt < ENDING_WINDOW_MS &&
+        connectedAt !== null &&
+        repeat.nextAt - connectedAt >= ENDING_WINDOW_MS &&
         isSilent(state, repeat, now)
       )
   )

@@ -168,7 +168,7 @@ const deliveryAttempts = new WeakMap<object, DeliveryAttempts>()
 
 type ReminderDeliveryDependencies = Pick<
   JobDependencies,
-  'clock' | 'logger' | 'memoryStore' | 'publisher' | 'reminderDeletions' | 'state'
+  'clock' | 'logger' | 'memoryStore' | 'publisher' | 'relay' | 'reminderDeletions' | 'state'
 >
 
 export async function runReminderDelivery(
@@ -176,8 +176,10 @@ export async function runReminderDelivery(
 ): Promise<void> {
   const { state } = dependencies
   const current = dependencies.clock.now().getTime()
-  if (dependencies.reminderDeletions.isReady() && endSilentRepeats(state, current))
+  const { connectedAt } = dependencies.relay.getStatus()
+  if (dependencies.reminderDeletions.isReady() && endSilentRepeats(state, current, connectedAt)) {
     dependencies.memoryStore.save(state)
+  }
   const lastAttempt = ({ source }: Delivery) => deliveryAttempts.get(source)?.lastAt ?? 0
   // 送れなかったものがほかを待たせないよう、まだ試していないものから送る
   const due = collectDeliveries(state, current).sort((a, b) => lastAttempt(a) - lastAttempt(b))

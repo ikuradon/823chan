@@ -247,7 +247,7 @@ function decodeEventId(value: string): string | undefined {
 }
 
 /** 「起こして！って言われた」。頼まれたことの話で、頼みごとではない。 */
-const QUOTED = /^(?:って|とは|と(?:言|いわれ|いって|いう))/
+const QUOTED = /^(?:って|とは|と(?:言|いっ|いわ|いい|いう))/
 
 /** 「10分後に教えて ラーメン」。時刻か「N分後」で始まり、すぐ「に教えて」と続くものだけ。 */
 function requestWithoutKeyword(content: string): string | null {

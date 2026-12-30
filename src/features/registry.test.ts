@@ -285,6 +285,7 @@ describe('command registry', () => {
       ],
       ...['平日の8時に集合', '平日つらい', '毎週月曜の8時', '毎日お知らせして'],
       ...['毎日8時に起こして！って言ってた', '毎朝7時に起こしてくれ！とは言わない'],
+      ...['明日7時に起こして。といったら怒られた', '10分後に教えて！といいながら寝た'],
     ]) {
       const names = commands.filter((command) => command.match(content)).map(({ name }) => name)
       assert.deepEqual(

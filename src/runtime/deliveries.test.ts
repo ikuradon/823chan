@@ -127,6 +127,20 @@ describe('todoとくり返しのお知らせ', () => {
     assert.equal(state.system.repeats.length, 1)
   })
 
+  it('次の日時の直前につなぎ直していたら、終えずにもう一度伝える', async () => {
+    const { run, sent, set, control } = almostSilent()
+    set('2027-04-05T08:00:10')
+    await run()
+    control.connectedAt = at('2027-04-12T07:58:00')
+    set('2027-04-12T08:00:10')
+    await run()
+    assert.match(sent[1] ?? '', /次の 2027-04-19\(月\) 08:00 までに/)
+    control.connectedAt = at('2027-04-19T07:30:00')
+    set('2027-04-19T08:00:10')
+    await run()
+    assert.equal(sent.length, 2)
+  })
+
   it('最後のお知らせが届かなければ、終えずに次の日時にもう一度伝える', async () => {
     const { run, sent, set, control } = almostSilent()
     set('2027-04-05T08:00:10')
@@ -177,7 +191,7 @@ function harness(start: string) {
   const state: BotState = { system: createDefaultSystemState(), users: new Map() }
   const sent: string[] = []
   let saves = 0
-  const control: { error?: Error | undefined; whileSending?: () => void } = {}
+  const control: { connectedAt?: number; error?: Error | undefined; whileSending?: () => void } = {}
   return {
     state,
     sent,
@@ -194,6 +208,16 @@ function harness(start: string) {
     run: () =>
       runReminderDelivery({
         reminderDeletions: { isReady: () => true },
+        relay: {
+          getStatus: () => ({
+            state: 'connected',
+            reconnectAttempts: 0,
+            connectedAt: control.connectedAt ?? 0,
+            disconnectedAt: null,
+            lastEventAt: null,
+            publishQueueSize: 0,
+          }),
+        },
         state,
         clock: { now: () => now, unixTime: () => Math.floor(now.getTime() / 1_000) },
         logger: { info: () => undefined, error: () => undefined },

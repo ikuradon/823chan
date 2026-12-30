@@ -492,6 +492,7 @@ describe('runtime jobs', () => {
 
     await runReminderDelivery({
       reminderDeletions: { isReady: () => true },
+      relay: { getStatus: () => relayStatus() },
       state,
       clock: { now: () => new Date(2_000), unixTime: () => 2 },
       logger: { info: () => undefined, error: () => undefined },
@@ -555,6 +556,7 @@ describe('runtime jobs', () => {
     const dependencies = {
       state,
       reminderDeletions: { isReady: () => true },
+      relay: { getStatus: () => relayStatus() },
       clock: { now: () => new Date(2_000), unixTime: () => 2 },
       logger: {
         info: () => undefined,
@@ -626,6 +628,7 @@ describe('runtime jobs', () => {
 
     await runReminderDelivery({
       reminderDeletions: { isReady: () => true },
+      relay: { getStatus: () => relayStatus() },
       state,
       clock: { now: () => new Date(2_000), unixTime: () => 2 },
       logger: {
@@ -1257,6 +1260,7 @@ function reminderHarness(ids: readonly string[]) {
     run: () =>
       runReminderDelivery({
         reminderDeletions: { isReady: () => ready },
+        relay: { getStatus: () => relayStatus() },
         state,
         clock: { now: () => new Date(now * 1_000), unixTime: () => now },
         logger: { info: () => undefined, error: () => undefined },

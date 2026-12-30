@@ -19,23 +19,24 @@ const MARKS = '[\\s、。,.!?~〜ー…]*'
 const FINISH =
   /^(?:でき(?:ました|た)|(?:終|お)わ(?:りました|った|り)|完了(?:しました|した)?|済み?|やりました|やった|done)/i
 const REMOVE =
-  /^(?:(?:消|け)して(?:ください|ほしい)?|消す|削除(?:してください|して|する)?|取り消して|取り消し|やめた|delete|del|remove)/i
+  /^(?:(?:消|け)して(?:ください|ほしい)?|消す|削除(?:してください|して|する)?|(?:消|け)しといて|取り消して|取り消し|やめた|delete|del|remove)/i
 /** 「できた」「消して」に添えてよい言葉。ほかの言葉があれば、別の用事かもしれないので聞き返す。 */
 const ASIDE =
-  /^(?:[\s、。,.!~〜ー…♪☆★()^_;・w笑]|(?![❓❔⁉])\p{Extended_Pictographic}|\u200d|\ufe0f|\p{Emoji_Modifier}|です|よ|ね|ぞ|ありがとう?(?:ございます|ございました)?|やった|わーい|お?疲れた|(?:お願い|おねがい)(?:します)?|よろしく(?:お願いします)?|やぶみちゃん|やぶみん|823chan)*$/iu
+  /^(?:[\s、。,.!~〜ー…♪☆★()^_;・w笑oOωДд▽´`*]|(?![❓❔⁉])\p{Extended_Pictographic}|\u200d|\ufe0f|\p{Emoji_Modifier}|です|よ|ね|ぞ|わ|サンキュー|ありがとう?(?:ございます|ございました)?|やった|わーい|お?疲れた|(?:お願い|おねがい)(?:します)?|よろしく(?:お願いします)?|やぶみちゃん|やぶみん|823chan)*$/iu
 const PEOPLE = /(?:nostr:)?(?:npub|nprofile)1[02-9ac-hj-np-z]+/gi
 const NUMBER = '(\\d{1,6})\\s?(?:番目?)?'
 /** 「1」「2番を」「1と2」。 */
 const NUMBERS = /^(?:\d{1,6}(?:番目?)?[\s、,とをはが]*)+/
+const LOOK = '(?:見せて|みせて|教えて|読んで)(?:ください)?'
 const LIST = new RegExp(
-  `^を?(?:(?:一覧|リスト|list)(?:を?(?:見せて|みせて|教えて))?|見せて|みせて|教えて)?\\s*(?:(\\d{1,3})(?:ページ)?)?${MARKS}$`,
+  `^を?(?:(?:一覧|リスト|list)(?:を?${LOOK})?|${LOOK})?\\s*(?:(\\d{1,3})(?:ページ)?)?${MARKS}$`,
   'i'
 )
 const SHOW = new RegExp(
-  `^${NUMBER}[のを]?\\s?(?:全文|全部|中身|詳しく|くわしく)?を?(?:見せて|みせて|教えて|読んで)?${MARKS}$`
+  `^${NUMBER}[のを]?\\s?(?:全文|全部|中身|詳しく|くわしく)?を?(?:${LOOK})?${MARKS}$`
 )
 const SEARCH = /^(?:探|さが)して[\s、,:]+(.+)$/
-const SEARCH_AFTER = new RegExp(`^(.+?)(?:を|\\s)\\s*(?:探|さが)して${MARKS}$`)
+const SEARCH_AFTER = new RegExp(`^(.+?)(?:を|\\s)\\s*(?:探|さが)して(?:ください)?${MARKS}$`)
 /** 頼みごとではなく、話の続きに見える文。 */
 const CHAT =
   /^(?:(?:は|が|を|も|の|に|と|で|とか)(?=[\s、。,]|$)|って|ありがと|サンクス|助か|(?:し(?:た|て|ました|とい?て)|(?:取|と)っ(?:た|て|とい?て))(?:ね|よ|ください|ほしい)?(?=[\s、。!?]|$)|(?:よろしく|お願い|おねがい)(?:します)?[\s。!?]*$)/
@@ -61,11 +62,12 @@ export function readEntryRequest(
 }
 
 function readOperation(
-  text: string,
+  written: string,
   kind: EntryKind,
   botPublicKey: string
 ): EntryRequest | undefined {
-  if (text.length > 200) return undefined
+  if (written.length > 200) return undefined
+  const text = written.replaceAll('下さい', 'ください')
   const isTodo = kind === 'todo'
   const shown = SHOW.exec(text)
   if (shown !== null) return { type: 'show', number: Number(shown[1]) }
@@ -106,8 +108,11 @@ function readChange(
   if (number !== undefined && others.length === 0 && ASIDE.test(aside)) {
     return { type, number: Number(number) }
   }
-  // 「1 できた人を数える」のように、言葉が続いているもの
-  return /^[\p{L}\p{N}]/u.test(aside) && !ASIDE.test(aside) ? undefined : { type: 'which' }
+  // 「1 できた人を数える」のように、言葉が続いているもの。「できたよ！褒めて」「消してくれる？」は聞き返す
+  const next = aside.replace(/^(?:です|よ|ね|ぞ|わ)+(?![\p{L}\p{N}])/u, '')
+  return /^(?!くれ|もら)[\p{L}\p{N}]/u.test(next) && !ASIDE.test(aside)
+    ? undefined
+    : { type: 'which' }
 }
 
 /** 終わりにあるbotの宛名と空白を除いた長さ。ほかの人への言及は、文の一部として残す。 */
