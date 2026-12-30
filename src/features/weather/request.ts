@@ -52,19 +52,45 @@ function splitTime(phrase: string): { place: string; times: string[] } {
   return { place, times }
 }
 
+/** 時の言葉と地名を読む範囲の文字数。地名には十分に長い。 */
+const MAX_PHRASE_LENGTH = 500
+
+/**
+ * 空白を含まない文字の並びのうち、`ending` の直前まで。最初に `ending` を含む並びの、最後の `ending` を使う。
+ * `/(\S+)ending(?!except)/` と同じ結果を、文の長さに比例した時間で求める。
+ */
+export function findPhraseBefore(
+  content: string,
+  ending: string,
+  except?: string
+): { before: string; phrase: string } | null {
+  for (const { 0: run, index } of content.matchAll(/\S+/g)) {
+    let end = run.lastIndexOf(ending)
+    while (end > 0 && except !== undefined && run.startsWith(except, end + ending.length)) {
+      end = run.lastIndexOf(ending, end - 1)
+    }
+    if (end > 0) return { before: content.slice(0, index), phrase: run.slice(0, end) }
+  }
+  return null
+}
+
 /**
  * 「<場所>の天気」の `phrase` と、空白で区切られたその前の文。
  * 後ろから時の言葉と地名を1つ読み、関係のない言葉が出たらやめる。
  */
 export function parseForecastPhrase(before: string, phrase: string): ForecastRequest {
   const text = phrase
+    .slice(-MAX_PHRASE_LENGTH)
     // 「東京（明日）」の括弧は外し、「府中（広島）」は残す
     .replace(/[（(]([^（）()]*)[）)]/g, (whole, inner: string) =>
       splitTime(inner).place === '' ? `、${inner}、` : whole
     )
     // 「（明日の東京の天気）」の閉じていない括弧
     .replace(/[（(](?=[^）)]*$)/g, '、')
-  const phrases = [...before.split(/\s+/), ...text.split(/[、。，．,!！?？「」『』]/)]
+  const phrases = [
+    ...before.slice(-MAX_PHRASE_LENGTH).split(/\s+/),
+    ...text.split(/[、。，．,!！?？「」『』]/),
+  ]
 
   let place = ''
   const times: string[] = []
@@ -80,7 +106,7 @@ export function parseForecastPhrase(before: string, phrase: string): ForecastReq
 
 /** commandの引数。空白で区切られた語のうち、時の言葉でないものをすべて地名とする。 */
 export function parseForecastArguments(text: string): ForecastRequest {
-  const words = text.split(/\s+/).map(splitTime)
+  const words = text.slice(0, MAX_PHRASE_LENGTH).split(/\s+/).map(splitTime)
   return {
     place: words
       .map(({ place }) => place)

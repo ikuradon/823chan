@@ -5,6 +5,9 @@ import * as nip19 from 'nostr-tools/nip19'
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
 import type { Reminder } from '@/core/state.js'
 
+/** 日時を読む範囲の文字数。 */
+const MAX_DATE_TEXT_LENGTH = 500
+
 export function createReminderCommands(): CommandDefinition[] {
   return [
     defineCommand({
@@ -74,7 +77,9 @@ export function executeReminderCommand(
   }
 
   const separator = command.indexOf('!!!')
-  const dateText = (separator === -1 ? command : command.slice(0, separator)).trim()
+  const dateText = (separator === -1 ? command : command.slice(0, separator))
+    .trim()
+    .slice(0, MAX_DATE_TEXT_LENGTH)
   const content = (separator === -1 ? '' : command.slice(separator + 3)).trim()
   const remindAt =
     chrono.parseDate(dateText, { instant: now }, { forwardDate: true }) ??

@@ -109,6 +109,20 @@ describe('feature pure functions', () => {
     )
   })
 
+  it('長い文のreminderも、初めの部分から日時を読む', () => {
+    const target = { id: '00'.repeat(32), pubkey: 'owner', kind: 1, tags: [] }
+    const now = new Date('2026-07-25T00:00:00+09:00')
+    const startedAt = performance.now()
+    const long = executeReminderCommand(`tomorrow 7:00 ${'1 hour '.repeat(5_000)}`, target, [], now)
+    assert.ok(performance.now() - startedAt < 500)
+    assert.equal(long.reminders.length, 1)
+
+    const message = 'お茶'.repeat(1_000)
+    const { reminders } = executeReminderCommand(`tomorrow 7:00!!!${message}`, target, [], now)
+    assert.equal(reminders[0]?.remindAt, Date.parse('2026-07-26T07:00:00+09:00'))
+    assert.equal(reminders[0]?.content, message)
+  })
+
   it('週間予報で補う日は、一次細分区域の地点の行より後に置く', () => {
     const row = (day: number) => ({
       date: new Date(`2026-07-${day}T00:00:00+09:00`),

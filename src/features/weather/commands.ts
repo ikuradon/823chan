@@ -3,6 +3,7 @@ import { addDays, format, isSameDay } from 'date-fns'
 import { defineCommand, type CommandContext, type CommandDefinition } from '@/core/command.js'
 import { WEATHER_CODES } from '@/data/weather-codes.js'
 import {
+  findPhraseBefore,
   parseForecastArguments,
   parseForecastPhrase,
   type ForecastRequest,
@@ -42,7 +43,11 @@ export function createWeatherCommands(
       usage: 'location <場所>',
       description: '指定された場所を探します！',
     }),
-    locationCommand('location-alias', /(\S+)はどこ/i, locationHandler),
+    defineCommand({
+      name: 'location-alias',
+      match: (content) => findPhraseBefore(content, 'はどこ')?.phrase ?? null,
+      handle: locationHandler,
+    }),
     defineCommand({
       name: 'weather',
       help: {
@@ -87,8 +92,8 @@ export function createWeatherCommands(
     defineCommand({
       name: 'weather-forecast-alias',
       match(content) {
-        const match = /(\S+)の天気(?!図)/.exec(content)
-        return match && parseForecastPhrase(content.slice(0, match.index), match[1] ?? '')
+        const found = findPhraseBefore(content, 'の天気', '図')
+        return found && parseForecastPhrase(found.before, found.phrase)
       },
       handle: async (context, request) => {
         await context.reply(await forecastMessage(dependencies, request, context.clock.now()))

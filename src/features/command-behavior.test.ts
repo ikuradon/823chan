@@ -287,6 +287,15 @@ describe('command behavior', () => {
     assert.equal(await ask('東京の天気図'), '現在の天気図です！\nhttps://weather.example/map.png')
   })
 
+  it('長い文でも、場所と天気の問いに時間をかけずに答える', async () => {
+    const long = 'あ'.repeat(60_000)
+    const startedAt = performance.now()
+    assert.deepEqual(await execute(`${long} 東京はどこ`), ['東京は東京都にあるみたいです！'])
+    assert.deepEqual(await execute(`${long} 東京の天気`), ['知らない場所です…'])
+    await execute(`${long}の天気図`)
+    assert.ok(performance.now() - startedAt < 3_000)
+  })
+
   it('外部serviceに失敗したら理由をlogに残して返信し、ひまわりのcacheは変えない', async () => {
     const errors: unknown[][] = []
     const fail = async () => Promise.reject(new Error('upload failed'))
