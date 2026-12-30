@@ -25,6 +25,12 @@ export interface LoginBonus {
   totalLoginCount: number
 }
 
+/** 答え終えたevent。keyはevent IDか、名前への応答なら `name:` をつけたもの。 */
+export interface HandledEvent {
+  key: string
+  createdAt: number
+}
+
 export interface SystemState {
   schemaVersion: number
   himawariCache: HimawariCache
@@ -32,6 +38,7 @@ export interface SystemState {
   responseTimer: number
   statusTimer: number
   reminderList: Reminder[]
+  handledEvents: HandledEvent[]
 }
 
 export interface UserState {
@@ -64,6 +71,7 @@ export function createDefaultSystemState(): SystemState {
     responseTimer: 0,
     statusTimer: 0,
     reminderList: [],
+    handledEvents: [],
   }
 }
 
@@ -94,6 +102,12 @@ export function normalizeSystemState(value: unknown): SystemState {
     reminderList: Array.isArray(record.reminderList)
       ? record.reminderList.map(normalizeReminder).filter((item): item is Reminder => item !== null)
       : defaults.reminderList,
+    handledEvents: Array.isArray(record.handledEvents)
+      ? record.handledEvents.map(asRecord).map(({ key, createdAt }) => ({
+          key: asString(key, ''),
+          createdAt: asFiniteNumber(createdAt, 0),
+        }))
+      : defaults.handledEvents,
   }
 }
 

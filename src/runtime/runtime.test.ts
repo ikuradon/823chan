@@ -6,7 +6,7 @@ import type { Event } from 'nostr-tools/core'
 import type { Filter } from 'nostr-tools/filter'
 
 import { defineCommand } from '@/core/command.js'
-import { createDefaultSystemState } from '@/core/state.js'
+import { type BotState, createDefaultSystemState, normalizeSystemState } from '@/core/state.js'
 import {
   JOB_SCHEDULES,
   registerJobs,
@@ -17,6 +17,7 @@ import {
 } from '@/runtime/jobs.js'
 import { startBot, type ProcessController } from '@/runtime/bot.js'
 import { createShutdownController, SHUTDOWN_DRAIN_TIMEOUT_MS } from '@/runtime/shutdown.js'
+import { claimEvent } from '@/runtime/handled-events.js'
 import { registerSubscriptions } from '@/runtime/subscriptions.js'
 import { RelayPublishError } from '@/ports/relay-client.js'
 import type {
@@ -126,12 +127,99 @@ describe('runtime subscriptions', () => {
 
     const running = relay.subscriptions[1]?.handlers.onEvent(event({ content: 'slow' }))
     assert.deepEqual(await subscriptions.stop(10), { timedOutHandlers: 1 })
-    assert.equal(relay.closedSubscriptions, 2)
+    assert.equal(relay.closedSubscriptions, 3)
 
     await relay.subscriptions[1]?.handlers.onEvent(event({ id: 'late', content: 'slow' }))
     releaseHandler()
     await running
     assert.deepEqual(replies, ['done'])
+  })
+})
+
+describe('eventの受付', () => {
+  it('先の日時のeventには、再接続や再起動をまたいでも1度だけ答える', async () => {
+    const { state, start } = subscriptionHarness()
+    const first = start()
+    await first.command({ id: 'ahead', content: 'ping', created_at: 1_600 })
+    await first.name({ id: 'ahead', content: '823', created_at: 1_600 })
+    assert.deepEqual([first.replies, first.posts], [['pong!'], ['👋']])
+
+    state.system = normalizeSystemState(structuredClone(state.system))
+    state.system.responseTimer = 0
+    const second = start()
+    await second.command({ id: 'ahead', content: 'ping', created_at: 1_600 })
+    await second.name({ id: 'ahead', content: '823', created_at: 1_600 })
+    // 記録したeventが届き直しても、同じ人の新しい投稿には答える
+    await second.command({ id: 'new', content: 'ping', created_at: 1_000 })
+    assert.deepEqual([second.replies, second.posts], [['pong!'], []])
+  })
+
+  it('15分より先と1分より前の日時のeventには答えない', async () => {
+    const { start } = subscriptionHarness()
+    const { command, name, replies, posts } = start()
+    for (const [index, created_at] of [1_901, 939, 1_900].entries()) {
+      await command({ id: `${index}`, pubkey: `${index}`, content: 'ping', created_at })
+      await name({ id: `${index}`, content: '823', created_at })
+    }
+    assert.equal(replies.length, 1)
+    assert.equal(posts.length, 1)
+  })
+
+  it('記録は期限を過ぎたら消し、1000件までにする', () => {
+    const system = createDefaultSystemState()
+    for (let index = 0; index < 1_005; index += 1) {
+      assert.ok(claimEvent(system, `${index}`, { created_at: 1_000 + index }, 1_000))
+    }
+    assert.equal(system.handledEvents.length, 1_000)
+    assert.ok(claimEvent(system, 'later', { created_at: 5_000 }, 4_999))
+    assert.deepEqual(system.handledEvents, [{ key: 'later', createdAt: 5_000 }])
+    assert.ok(claimEvent(system, 'past', { created_at: 4_998 }, 4_999))
+    assert.equal(system.handledEvents.length, 1)
+  })
+
+  it('自分の投稿のcommandには答えない', async () => {
+    const { command, replies } = subscriptionHarness().start()
+    await command({ pubkey: 'bot', content: 'ping' })
+    assert.deepEqual(replies, [])
+  })
+
+  it('名前への応答を投稿している間は、次の呼びかけに答えない。失敗したら答える', async () => {
+    const { start } = subscriptionHarness()
+    const bot = start()
+    await Promise.all(['a', 'b', 'c'].map((id) => bot.name({ id, content: '823' })))
+    assert.deepEqual(bot.posts, ['👋'])
+
+    const failing = subscriptionHarness()
+    const other = failing.start()
+    failing.failPosting(true)
+    await other.name({ id: 'a', content: '823' })
+    failing.failPosting(false)
+    await other.name({ id: 'b', content: '823' })
+    assert.deepEqual(other.posts, ['👋'])
+  })
+
+  it('本人が元のnoteを削除したら、リマインダも取り除いて保存する', async () => {
+    const { state, saves, start } = subscriptionHarness()
+    state.system.reminderList = ['a', 'b'].map((eventId) => ({
+      remindAt: 1,
+      eventId,
+      eventPubkey: 'author',
+      eventKind: 1,
+      eventTags: [],
+      content: '',
+    }))
+    const { relay } = start()
+    assert.deepEqual(
+      relay.subscriptions.slice(2).map(({ filters }) => filters),
+      [[{ kinds: [5], since: 1_000 }], [{ kinds: [5], '#e': ['a', 'b'] }]]
+    )
+    const remove = (pubkey: string, id: string) =>
+      relay.subscriptions[2]?.handlers.onEvent(event({ kind: 5, pubkey, tags: [['e', id]] }))
+    await remove('other', 'a')
+    await remove('author', 'unknown')
+    assert.deepEqual([names(state), saves()], [['a', 'b'], 0])
+    await remove('author', 'a')
+    assert.deepEqual([names(state), saves()], [['b'], 1])
   })
 })
 
@@ -963,6 +1051,62 @@ describe('shutdown', () => {
     assert.equal(listeners.size, 0)
   })
 })
+
+function subscriptionHarness() {
+  const state: BotState = { system: createDefaultSystemState(), users: new Map() }
+  let failing = false
+  let saves = 0
+  const start = () => {
+    const relay = new FakeRelay()
+    const replies: string[] = []
+    const posts: string[] = []
+    registerSubscriptions({
+      relay,
+      publisher: {
+        reply: async (content) => {
+          replies.push(content)
+        },
+        post: async (content) => {
+          await Promise.resolve()
+          if (failing) throw new Error('publish failed')
+          posts.push(content)
+        },
+        reaction: async () => undefined,
+      },
+      commands: [
+        defineCommand({
+          name: 'ping',
+          match: (content) => content.match(/\bping\b/i),
+          handle: async (context) => {
+            await context.reply('pong!')
+            return 'handled'
+          },
+        }),
+      ],
+      state,
+      clock: { now: () => new Date(1_000_000), unixTime: () => 1_000 },
+      random: { next: () => 0.5 },
+      logger: { info: () => undefined, error: () => undefined },
+      botPublicKey: 'bot',
+      startedAtUnixTime: 990,
+      requestShutdown: () => undefined,
+      saveState: () => {
+        saves += 1
+      },
+    })
+    const send = (index: number) => async (overrides: Partial<Event>) =>
+      relay.subscriptions[index]?.handlers.onEvent(event(overrides))
+    return { relay, replies, posts, name: send(0), command: send(1) }
+  }
+  return {
+    state,
+    start,
+    saves: () => saves,
+    failPosting: (value: boolean) => {
+      failing = value
+    },
+  }
+}
 
 function reminderHarness(ids: readonly string[]) {
   const state = { system: createDefaultSystemState(), users: new Map() }
