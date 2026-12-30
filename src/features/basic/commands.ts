@@ -1,7 +1,7 @@
 import { fromUnixTime, getHours, subDays } from 'date-fns'
 
 import { defineCommand, type CommandDefinition } from '@/core/command.js'
-import { toHalfWidth } from '@/core/note-text.js'
+import { toHalfWidth, withoutCalls, withoutPeople } from '@/core/note-text.js'
 import type { PersonalDataSource } from '@/core/personal-data.js'
 import { randomInteger, randomItem } from '@/core/random.js'
 import { INFO_COOLDOWN_SECONDS, UNKNOWN_COMMAND_COOLDOWN_SECONDS } from '@/core/state.js'
@@ -143,14 +143,19 @@ export function createBasicCommands(dependencies: BasicCommandDependencies): Com
         description: 'UnixTimeやブロックタイムです！ 例: unixtime 1798636800',
       },
       match(content) {
-        const match = /\bunixtime\b(?:\s+(-?\d+)(?![^\s。!?]))?/i.exec(toHalfWidth(content))
-        return match === null ? null : { value: match[1] }
+        const text = withoutPeople(toHalfWidth(content))
+        const keyword = /\bunixtime\b/i.exec(text)
+        return keyword === null
+          ? null
+          : { value: readNumber(text.slice(keyword.index + keyword[0].length)) }
       },
       handle: async (context, { value }) => {
         await context.reply(
           value === undefined
             ? `現在は${context.clock.unixTime() + 1}です。`
-            : describeUnixTime(value)
+            : value === null
+              ? '数を読み取れませんでした…\n「unixtime 1798636800」のように書いてください！'
+              : describeUnixTime(value)
         )
         return 'handled'
       },
@@ -169,6 +174,19 @@ export function createBasicCommands(dependencies: BasicCommandDependencies): Com
       },
     }),
   ]
+}
+
+/**
+ * 「unixtime」に続く数。同じ行に数でない言葉があればnull、何もなければundefined。
+ * 「1,798」や「12:30」は、途中までを数として読まない。
+ */
+function readNumber(following: string): string | null | undefined {
+  const number = /^\s+(-?\d+)(?=$|\s|[、。,.!?:;…」)](?!\d))/.exec(following)?.[1]
+  if (number !== undefined) return number
+  const line = /^[^\n]*/.exec(following)![0]
+  return /^\s/.test(line) && /^[\p{P}\p{S}]*[\p{L}\p{N}]/u.test(withoutCalls(line))
+    ? null
+    : undefined
 }
 
 /** これ以上の数は、秒なら5138年より先なので、ミリ秒として読む。 */

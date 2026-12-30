@@ -70,12 +70,14 @@ export function executeReminderCommand(
     id: string
     pubkey: string
     kind: number
+    content: string
     tags: string[][]
   },
   reminders: Reminder[],
   now: Date
 ): { content: string; reminders: Reminder[] } {
-  if (containsSecretKey(command)) {
+  // commandは1行だけのことがあるので、投稿の全体を見る
+  if (containsSecretKey(event.content)) {
     return { content: SECRET_KEY_WARNING, reminders }
   }
   if (/^list$/i.test(command)) {

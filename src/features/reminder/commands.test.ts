@@ -130,11 +130,16 @@ describe('reminder command', () => {
     const { ask, system } = harness()
     const secret = nip19.nsecEncode(new Uint8Array(32).fill(1))
     for (const text of [
-      `tomorrow 7:00!!!${secret}`,
-      `10分後 ${secret.toUpperCase()}`,
-      `del ${secret}`,
+      `remind tomorrow 7:00!!!${secret}`,
+      `remind 10分後 ${secret.toUpperCase()}`,
+      `remind del ${secret}`,
+      // ほかの行に書いてあるとき
+      `remind tomorrow 7:00!!!ゴミ出し\n${secret}`,
+      `remind 10分後 ラーメン\n\nメモ nostr:${secret}`,
+      `${secret}\nremind 10分後 ラーメン`,
+      `10分後に教えて ラーメン\n${secret}`,
     ]) {
-      const answer = await ask(`remind ${text}`)
+      const answer = await ask(text)
       assert.match(answer, /^それは秘密鍵\(nsec\)みたいです/)
       assert.ok(!answer.toLowerCase().includes('nsec1'))
     }

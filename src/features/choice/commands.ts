@@ -51,11 +51,14 @@ function readOptions(content: string, keyword: RegExp): string[] | null {
     .filter((option) => !/^(?:か|と|or)?$/i.test(option))
   // 「順番 が 大事」のような文
   if (written.length < 2 || written.some((option) => PARTICLE.test(option))) return null
-  // 多すぎるときは断るので、それ以上は整えない
-  return written
-    .slice(0, MAX_OPTIONS + 1)
-    .map((option) => toPlainText(option, MAX_OPTION_LENGTH))
-    .filter((option, index) => option !== '' || index === MAX_OPTIONS)
+  // linkなどを除いて残った候補を数える。多すぎるときは断るので、それ以上は整えない
+  const options: string[] = []
+  for (const option of written) {
+    const text = toPlainText(option, MAX_OPTION_LENGTH)
+    if (text !== '') options.push(text)
+    if (options.length > MAX_OPTIONS) break
+  }
+  return options
 }
 
 function problemWith(content: string, options: readonly string[]): string | undefined {

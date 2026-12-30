@@ -97,6 +97,30 @@ describe('選んで、順番', () => {
     )
     assert.equal(await ask(commands, '選んで ラーメン か カレー', last), 'カレーがいいと思います！')
   })
+
+  it('linkなどを除いてから、残った候補を数える', async () => {
+    const last = { random: { next: () => 0.99 } }
+    const links = (count: number) => Array(count).fill('https://example.com/').join(' ')
+    assert.equal(await ask(commands, `順番 ${links(21)} A B`, last), 'A → B です！')
+    assert.equal(await ask(commands, `順番 A B ${links(30)}`, last), 'A → B です！')
+    assert.equal(await ask(commands, `選んで A ${links(30)} B`, last), 'Bがいいと思います！')
+    const letters = Array.from({ length: 20 }, (_, index) => `c${index}`)
+    assert.equal(
+      await ask(commands, `順番 ${letters.join(' ')} ${links(2)}`, last),
+      `${letters.join(' → ')} です！`
+    )
+    assert.equal(
+      await ask(commands, `順番 ${letters.join(' ')} ${links(2)} c20`),
+      '候補は20個までです…'
+    )
+  })
+
+  it('秘密鍵が別の行にあっても知らせる', async () => {
+    const secret = nip19.nsecEncode(new Uint8Array(32).fill(1))
+    for (const content of [`選んで A B\n${secret}`, `順番 A B\n\nメモ ${secret}`]) {
+      assert.match(await ask(commands, content), /^それは秘密鍵\(nsec\)みたいです/)
+    }
+  })
 })
 
 describe('これなに、unixtime', () => {
@@ -146,6 +170,8 @@ describe('これなに、unixtime', () => {
       `これなに nostr:${secret.toUpperCase()}`,
       `これなに ${secret.slice(0, 40)}`,
       `これなに ${npub} ${secret}`,
+      `これなに ${npub}\n${secret}`,
+      `${secret}\nこれなに ${npub}`,
     ]) {
       const answer = await ask(commands, content)
       assert.match(answer, /^それは秘密鍵\(nsec\)みたいです/)
@@ -172,9 +198,58 @@ describe('これなに、unixtime', () => {
         `unixtime ${'9'.repeat(400)}`,
         'その数は日時にできませんでした…\n秒かミリ秒のUnixTimeを書いてください！',
       ],
-      ['unixtime 5分', '現在は1798686001です。'],
     ]
     for (const [content, expected] of cases) assert.equal(await ask(basic, content), expected)
+
+    for (const end of [
+      '、',
+      '。',
+      '，',
+      ',',
+      '.',
+      '！',
+      '？',
+      '、これは？',
+      '」',
+      ')',
+      '…',
+      '\nこれ',
+    ]) {
+      assert.equal(
+        await ask(basic, `unixtime 1798636800${end}`),
+        '1798636800は 2026-12-30(水) 22:20:00 (日本時間)です！',
+        end
+      )
+    }
+    for (const content of [
+      '5分',
+      'abc',
+      '1,798,636,800',
+      '1.5',
+      '2026/12/31',
+      '12:30',
+      '1、2',
+      '.5',
+      '+5',
+    ]) {
+      assert.equal(
+        await ask(basic, `unixtime ${content}`),
+        '数を読み取れませんでした…\n「unixtime 1798636800」のように書いてください！',
+        content
+      )
+    }
+    // 数を書く場所に言葉がなければ、いまの時刻を答える
+    for (const content of [
+      'unixtime ！',
+      'unixtime 🙏',
+      'unixtime\nありがとう',
+      `unixtime nostr:${npub}`,
+      'unixtime やぶみちゃん',
+      `nostr:${npub} unixtime`,
+      'いまのunixtimeは？',
+    ]) {
+      assert.equal(await ask(basic, content), '現在は1798686001です。', content)
+    }
   })
 })
 
