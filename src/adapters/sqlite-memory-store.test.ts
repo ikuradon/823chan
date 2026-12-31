@@ -252,6 +252,20 @@ describe('SqliteMemoryStore', () => {
 
     assert.deepEqual(reloaded, imported)
   })
+  it('保存した時刻を残し、旧JSONの取り込みでは残さない', () => {
+    const file = join(temporaryDirectory(), 'memory.sqlite')
+    const store = openStore(file, legacyFixture)
+    const state = store.load()
+    assert.equal(store.savedAt(), undefined)
+
+    const before = Math.floor(Date.now() / 1_000)
+    store.save(state)
+    const savedAt = store.savedAt() ?? 0
+    assert.ok(savedAt >= before && savedAt <= Date.now() / 1_000)
+    store.close()
+    assert.equal(openStore(file).savedAt(), savedAt)
+  })
+
   it('旧形式のJSON fixtureの値を欠落なく取り込み、再起動後も同じ値を読む', () => {
     const directory = temporaryDirectory()
     const databaseFile = join(directory, 'memory.sqlite')

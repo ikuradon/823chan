@@ -282,14 +282,20 @@ export const entryPersonalData: PersonalDataSource = {
       ...(user.person === undefined ? [] : ['番号とお知らせ済みの印']),
     ]
   },
-  eraseState: ({ event, system, user }) => {
-    const { entries } = system
-    const { person } = user
-    system.entries = entries.filter(({ eventPubkey }) => eventPubkey !== event.pubkey)
-    delete user.person
-    return () => {
-      system.entries = entries
-      if (person !== undefined) user.person = person
-    }
+  state: {
+    holders: ({ system, users }) => [
+      ...system.entries.map(({ eventPubkey }) => eventPubkey),
+      ...users.keys(),
+    ],
+    erase: ({ pubkey, system, user }) => {
+      const { entries } = system
+      const { person } = user
+      system.entries = entries.filter(({ eventPubkey }) => eventPubkey !== pubkey)
+      delete user.person
+      return () => {
+        system.entries = entries
+        if (person !== undefined) user.person = person
+      }
+    },
   },
 }

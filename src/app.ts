@@ -3,6 +3,7 @@ import { hexToBytes } from '@noble/hashes/utils.js'
 import { getPublicKey } from 'nostr-tools/pure'
 
 import { createReportingLogger, initSentry, reportError } from '@/adapters/error-reporter.js'
+import { ForgottenListFile } from '@/adapters/forgotten-list-file.js'
 import { MempoolBlockHeightProvider } from '@/adapters/http/block-height.js'
 import { ArgusNoteSearch } from '@/adapters/http/argus-search.js'
 import { createHttpClient } from '@/adapters/http/client.js'
@@ -77,6 +78,14 @@ export async function main(): Promise<void> {
     },
     relayQuery,
     botPublicKey,
+    personalData: {
+      ...(config.forgottenListKey === undefined
+        ? {}
+        : {
+            forgottenList: new ForgottenListFile(config.forgottenListFile, config.forgottenListKey),
+          }),
+      ...(config.backupKeptDays === undefined ? {} : { backupKeptDays: config.backupKeptDays }),
+    },
     holidays: new CabinetOfficeHolidayCalendar(http, logger),
     logger,
   })

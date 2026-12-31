@@ -1,5 +1,7 @@
 import 'dotenv/config'
 
+import * as path from 'node:path'
+
 import { isNonPersistentSqlitePath } from '@/adapters/sqlite-memory-store.js'
 
 export const CONFIG_ENV_KEYS = [
@@ -9,6 +11,9 @@ export const CONFIG_ENV_KEYS = [
   'ADMIN_HEX',
   'MEMORY_FILE',
   'STATE_DB_FILE',
+  'FORGOTTEN_LIST_FILE',
+  'FORGOTTEN_LIST_KEY',
+  'BACKUP_KEPT_DAYS',
   'STRFRY_EXEC_PATH',
   'BLOSSOM_SERVER_URL',
   'HEALTHCHECK_URL',
@@ -29,6 +34,12 @@ export interface AppConfig {
   adminHex: string
   memoryFile: string
   stateDbFile: string
+  /** 「わたしを忘れて」と頼んだ人の名簿。 */
+  forgottenListFile: string
+  /** 名簿に公開鍵の代わりに書くHMACの鍵。なければ名簿を残さない。 */
+  forgottenListKey?: string
+  /** 暗号化した控えを残す日数。控えをとっているときだけ設定する。 */
+  backupKeptDays?: number
   strfryExecutable: string
   /** 画像を置くBlossom serverのURL。uploadはbotの鍵で署名する。 */
   blossomServerUrl: string
@@ -50,12 +61,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('PRIVATE_KEY_HEX には64桁のhex秘密鍵が必要です')
   }
 
+  const stateDbFile = parseStateDbFile(pathOrDefault(env.STATE_DB_FILE, './memory.sqlite'))
   return {
     relayUrl: parseUrl(env.RELAY_URL ?? 'wss://yabu.me', 'RELAY_URL', ['ws:', 'wss:']),
     privateKeyHex,
     adminHex: env.ADMIN_HEX ?? '',
     memoryFile: pathOrDefault(env.MEMORY_FILE, './memory.json'),
-    stateDbFile: parseStateDbFile(pathOrDefault(env.STATE_DB_FILE, './memory.sqlite')),
+    stateDbFile,
+    forgottenListFile: pathOrDefault(
+      env.FORGOTTEN_LIST_FILE,
+      path.join(path.dirname(stateDbFile), 'forgotten.jsonl')
+    ),
+    forgottenListKey: parseForgottenListKey(env.FORGOTTEN_LIST_KEY),
+    backupKeptDays: parseBackupKeptDays(env.BACKUP_KEPT_DAYS),
     strfryExecutable: env.STRFRY_EXEC_PATH ?? '/app/strfry',
     blossomServerUrl: parseUrl(
       optionalString(env.BLOSSOM_SERVER_URL) ?? 'https://yabu.me',
@@ -83,6 +101,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 /** 起動時に知らせるべき設定の不足。起動は止めない。 */
 export function configWarnings(config: AppConfig): string[] {
   const warnings: string[] = []
+  if (config.forgottenListKey === undefined) {
+    warnings.push(
+      'FORGOTTEN_LIST_KEY がないので、「わたしを忘れて」と頼んだ人の名簿を残しません。バックアップから戻すと、消した記録も戻ります'
+    )
+  }
   if (config.legacySearchEnvKeys.length > 0) {
     warnings.push(
       `${config.legacySearchEnvKeys.join('、')} は使われなくなりました。note検索は SEARCH_API_URL（${config.searchApiUrl}）へ問い合わせます`
@@ -106,6 +129,23 @@ function parseStateDbFile(value: string): string {
     throw new Error('STATE_DB_FILE にはファイルのpathを指定してください（:memory: は使えません）')
   }
   return value
+}
+
+function parseForgottenListKey(value: string | undefined): string | undefined {
+  const key = optionalString(value)
+  if (key !== undefined && !/^[0-9a-f]{64}$/i.test(key)) {
+    throw new Error('FORGOTTEN_LIST_KEY には64桁のhexが必要です')
+  }
+  return key
+}
+
+function parseBackupKeptDays(value: string | undefined): number | undefined {
+  const days = optionalString(value)
+  if (days === undefined) return undefined
+  if (!/^[1-9]\d{0,2}$/.test(days) || Number(days) > 365) {
+    throw new Error('BACKUP_KEPT_DAYS には1から365までの日数が必要です')
+  }
+  return Number(days)
 }
 
 function optionalUrl(

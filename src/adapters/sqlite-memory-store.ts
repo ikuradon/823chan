@@ -21,6 +21,8 @@ import type { MemoryStore } from '@/ports/memory-store.js'
 const SCHEMA_VERSION = 1
 /** metaに置くので、表の形もschema versionも変わらず、前の版でもそのまま読める。 */
 const HANDLED_EVENTS_KEY = 'handled_events'
+/** 最後に保存した時刻（秒）。戻したバックアップが、いつまでの記録かを見分ける。 */
+const SAVED_AT_KEY = 'saved_at'
 
 /** 空文字・:memory:・file: URIはSQLiteが一時DBやURIとして扱い、再起動で中身が残らない。 */
 export function isNonPersistentSqlitePath(value: string): boolean {
@@ -208,10 +210,30 @@ export class SqliteMemoryStore implements MemoryStore {
 
   save(state: BotState): void {
     const now = Math.floor(Date.now() / 1_000)
-    this.write({
-      ...state,
-      users: new Map([...state.users].filter(([, user]) => hasUserRecord(user, now))),
-    })
+    this.saveUsed(state, now, (database) => writeMeta(database, SAVED_AT_KEY, String(now)))
+  }
+
+  /** 最後に保存した時刻を進めずに保存する。戻したバックアップを、botを起動する前に直すときに使う。 */
+  saveKeepingTime(state: BotState): void {
+    this.saveUsed(state, Math.floor(Date.now() / 1_000))
+  }
+
+  private saveUsed(state: BotState, now: number, extra?: (database: DatabaseSync) => void): void {
+    this.write(
+      {
+        ...state,
+        users: new Map([...state.users].filter(([, user]) => hasUserRecord(user, now))),
+      },
+      extra
+    )
+  }
+
+  /** 最後に保存した時刻（秒）。前の版のものや、旧JSONを取り込んだだけのものにはない。 */
+  savedAt(): number | undefined {
+    const row = this.open().prepare('SELECT value FROM meta WHERE key = ?').get(SAVED_AT_KEY) as
+      | { value: string }
+      | undefined
+    return row === undefined ? undefined : Number(row.value)
   }
 
   close(): void {
@@ -408,9 +430,11 @@ function writeSystem(database: DatabaseSync, { system }: BotState): void {
       system.responseTimer,
       system.statusTimer
     )
-  database
-    .prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
-    .run(HANDLED_EVENTS_KEY, JSON.stringify(system.handledEvents))
+  writeMeta(database, HANDLED_EVENTS_KEY, JSON.stringify(system.handledEvents))
+}
+
+function writeMeta(database: DatabaseSync, key: string, value: string): void {
+  database.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(key, value)
 }
 
 function parseHandledEvents(value: string | undefined): unknown {

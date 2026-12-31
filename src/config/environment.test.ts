@@ -67,6 +67,7 @@ describe('loadConfig', () => {
   it('検索serviceのURLを検証し、旧MEILISEARCH_*が残っていれば起動時の警告に出す', () => {
     const current = loadConfig({
       PRIVATE_KEY_HEX: privateKeyHex,
+      FORGOTTEN_LIST_KEY: '0a'.repeat(32),
       SEARCH_API_URL: 'http://localhost:8080/',
       MEILISEARCH_INDEX: ' ',
     })
@@ -85,6 +86,7 @@ describe('loadConfig', () => {
   it('Blossom serverのURLを検証し、旧CHEVERETO_*が残っていれば起動時の警告に出す', () => {
     const current = loadConfig({
       PRIVATE_KEY_HEX: privateKeyHex,
+      FORGOTTEN_LIST_KEY: '0a'.repeat(32),
       BLOSSOM_SERVER_URL: 'http://localhost:3000/',
       CHEVERETO_BASE_URL: ' ',
     })
@@ -108,6 +110,32 @@ describe('loadConfig', () => {
     const warnings = configWarnings(legacy).join('\n')
     assert.match(warnings, /CHEVERETO_BASE_URL、CHEVERETO_API_KEY は使われなくなりました/)
     assert.doesNotMatch(warnings, /old-secret/)
+  })
+
+  it('頼んだ人の名簿は、既定でstateと同じ場所に置き、鍵がなければ1度知らせる', () => {
+    const load = (env: NodeJS.ProcessEnv) => loadConfig({ PRIVATE_KEY_HEX: privateKeyHex, ...env })
+    const without = load({ STATE_DB_FILE: './data/state.sqlite', FORGOTTEN_LIST_KEY: ' ' })
+    assert.equal(without.forgottenListFile, 'data/forgotten.jsonl')
+    assert.deepEqual([without.forgottenListKey, without.backupKeptDays], [undefined, undefined])
+    assert.equal(configWarnings(without).length, 1)
+    assert.match(configWarnings(without)[0] ?? '', /FORGOTTEN_LIST_KEY/)
+
+    const key = '0a'.repeat(32)
+    const current = load({
+      FORGOTTEN_LIST_KEY: key,
+      FORGOTTEN_LIST_FILE: './list',
+      BACKUP_KEPT_DAYS: '15',
+    })
+    assert.deepEqual(
+      [current.forgottenListFile, current.forgottenListKey, current.backupKeptDays],
+      ['./list', key, 15]
+    )
+    assert.deepEqual(configWarnings(current), [])
+
+    assert.throws(() => load({ FORGOTTEN_LIST_KEY: 'short' }), /FORGOTTEN_LIST_KEY/)
+    for (const value of ['0', '-1', '1.5', '366', 'on']) {
+      assert.throws(() => load({ BACKUP_KEPT_DAYS: value }), /BACKUP_KEPT_DAYS/)
+    }
   })
 
   it('sample.envに全config keyが記載されている', () => {

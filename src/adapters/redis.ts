@@ -10,6 +10,13 @@ export interface RedisClient {
   set(key: string, value: string | number): Promise<unknown>
   set(key: string, value: string | number, unit: 'PX', lifetimeMs: number): Promise<unknown>
   del(...keys: string[]): Promise<unknown>
+  scan(
+    cursor: string,
+    matchToken: 'MATCH',
+    pattern: string,
+    countToken: 'COUNT',
+    count: number
+  ): Promise<[cursor: string, keys: string[]]>
   quit(): Promise<unknown>
   disconnect(): void
   on(event: 'error', listener: (error: Error) => void): unknown
@@ -55,6 +62,18 @@ export class RedisKeyValueStore implements KeyValueStore {
 
   async delete(keys: readonly string[]): Promise<void> {
     await this.client.del(...keys)
+  }
+
+  /** `KEYS` と違い、Redisを止めずに少しずつ読む。同じkeyが2度返ることがある。 */
+  async keys(prefix: string): Promise<string[]> {
+    const found = new Set<string>()
+    let cursor = '0'
+    do {
+      const [next, keys] = await this.client.scan(cursor, 'MATCH', `${prefix}*`, 'COUNT', 1_000)
+      for (const key of keys) found.add(key)
+      cursor = next
+    } while (cursor !== '0')
+    return [...found]
   }
 
   async close(): Promise<void> {

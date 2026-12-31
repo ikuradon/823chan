@@ -13,7 +13,10 @@ import { createCalendarCommands } from '@/features/calendar/commands.js'
 import { createChoiceCommands } from '@/features/choice/commands.js'
 import { createEntryCommands, entryPersonalData } from '@/features/entries/commands.js'
 import { createNostrIdCommands } from '@/features/nostr-id/commands.js'
-import { createPersonalDataCommands } from '@/features/personal-data/commands.js'
+import {
+  createPersonalDataCommands,
+  type PersonalDataDependencies,
+} from '@/features/personal-data/commands.js'
 import { reminderPersonalData } from '@/features/reminder/commands.js'
 
 const ID = '01'.repeat(32)
@@ -308,7 +311,12 @@ describe('祝日', () => {
 })
 
 describe('わたしのデータ', () => {
-  function harness(options: { store?: Map<string, string>; broken?: boolean } = {}) {
+  function harness(
+    options: { store?: Map<string, string>; broken?: boolean } & Pick<
+      PersonalDataDependencies,
+      'forgottenList' | 'backupKeptDays'
+    > = {}
+  ) {
     const store = options.store ?? new Map<string, string>()
     const fail = () => {
       if (options.broken) throw new Error('not connected')
@@ -327,6 +335,7 @@ describe('わたしのデータ', () => {
           fail()
           for (const key of keys) store.delete(key)
         },
+        keys: async () => [],
         close: async () => undefined,
       }),
     ]
@@ -346,8 +355,11 @@ describe('わたしのデータ', () => {
     user.loginBonus = { lastLoginTime: 1, consecutiveLoginCount: 3, totalLoginCount: 34 }
     const saves: number[] = []
     const context = { system, user, saveState: () => void saves.push(system.reminderList.length) }
+    const { forgottenList, backupKeptDays } = options
     const commands = createPersonalDataCommands({
       sources,
+      ...(forgottenList === undefined ? {} : { forgottenList }),
+      ...(backupKeptDays === undefined ? {} : { backupKeptDays }),
       logger: { info: () => undefined, error: () => undefined },
     })
     return {
@@ -462,8 +474,59 @@ describe('わたしのデータ', () => {
     assert.deepEqual([system.reminderList.length, store.size], [3, 4])
   })
 
+  it('頼まれたことを名簿に書いてから消し、消し終えたことも書く。書けなければ何も消さない', async () => {
+    const steps: string[] = []
+    const written = harness({
+      store: records(),
+      forgottenList: {
+        append: (pubkey, at) => void steps.push(`${pubkey} ${at}`),
+        appendErased: (_pubkey, at, erasedAt) => {
+          steps.push(`done ${at} ${erasedAt} ${written.store.size}`)
+          throw new Error('disk full')
+        },
+      },
+    })
+    await written.ask('わたしを忘れて')
+    assert.equal(steps.length, 0)
+    const done = await written.ask('わたしを忘れて はい', {
+      clock: { now: () => new Date(5_000), unixTime: () => 5 },
+      saveState: () => void steps.push('save'),
+    })
+    assert.deepEqual(steps, [`${PUBKEY} 5`, 'save', 'done 5 5 1'])
+    assert.match(done, /^全部消しました/)
+    assert.equal(written.user.counter, 0)
+
+    const failed = harness({
+      store: records(),
+      forgottenList: {
+        append: () => {
+          throw new Error('disk full')
+        },
+        appendErased: () => assert.fail(),
+      },
+    })
+    assert.match(await failed.ask('わたしを忘れて はい'), /まだ何も消えていません/)
+    assert.deepEqual([failed.user.counter, failed.store.size, failed.saves], [12, 4, []])
+  })
+
+  it('バックアップをとっているときだけ、控えに残る日数を伝える', async () => {
+    const answer = '全部消しました！またね👋\n公開された投稿と、動作の記録(log)は残ります。'
+    assert.equal(await harness().ask('わたしを忘れて はい'), answer)
+    assert.equal(
+      await harness({ backupKeptDays: 15 }).ask('わたしを忘れて はい'),
+      `${answer}\n修理のための暗号化した控えには最長15日残ることがあり、そのあと消えます。`
+    )
+  })
+
   it('Redisにつながらないときは、分かったことと残ったものを答える', async () => {
-    const { ask: request, user } = harness({ broken: true })
+    const erased: string[] = []
+    const { ask: request, user } = harness({
+      broken: true,
+      forgottenList: {
+        append: () => undefined,
+        appendErased: (pubkey) => void erased.push(pubkey),
+      },
+    })
     assert.match(
       await request('わたしのデータ'),
       /ログボ 34日、リマインダ 2件です！\n通知の設定と許可証は、いま確認できませんでした…\n/
@@ -474,5 +537,6 @@ describe('わたしのデータ', () => {
         '少し待ってから、もう一度「わたしを忘れて はい」と送ってください！'
     )
     assert.equal(user.counter, 0)
+    assert.deepEqual(erased, [])
   })
 })

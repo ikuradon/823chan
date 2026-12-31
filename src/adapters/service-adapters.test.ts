@@ -31,6 +31,10 @@ describe('service adapters', () => {
       del: async (...keys) => {
         calls.push(`del ${keys.join(' ')}`)
       },
+      scan: async (cursor, ...options) => {
+        calls.push(`scan ${cursor} ${options.join(' ')}`)
+        return cursor === '0' ? ['7', ['a-1', 'a-2']] : ['0', ['a-2', 'a-3']]
+      },
       quit: async () => {
         calls.push('quit')
       },
@@ -45,10 +49,19 @@ describe('service adapters', () => {
     await store.set('key', 1)
     await store.set('key', 2, 500)
     await store.delete(['a', 'b'])
+    assert.deepEqual(await store.keys('a-'), ['a-1', 'a-2', 'a-3'])
     await store.close()
     client.quit = async () => Promise.reject(new Error('not connected'))
     await store.close()
-    assert.deepEqual(calls, ['key:1', 'key:2:PX:500', 'del a b', 'quit', 'disconnect'])
+    assert.deepEqual(calls, [
+      'key:1',
+      'key:2:PX:500',
+      'del a b',
+      'scan 0 MATCH a-* COUNT 1000',
+      'scan 7 MATCH a-* COUNT 1000',
+      'quit',
+      'disconnect',
+    ])
 
     // 接続の問題は、つながり直すまで1度だけ記録する
     for (const name of ['error', 'error', 'ready', 'error']) listeners.get(name)?.(new Error())

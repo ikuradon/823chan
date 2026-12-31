@@ -130,6 +130,7 @@ describe('command behavior', () => {
           throw new Error('redis down')
         },
         delete: async () => undefined,
+        keys: async () => [],
         close: async () => undefined,
       },
     })
@@ -148,6 +149,7 @@ describe('command behavior', () => {
           values.set(key, value)
         },
         delete: async () => undefined,
+        keys: async () => [],
         close: async () => undefined,
       },
     })

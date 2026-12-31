@@ -33,6 +33,10 @@ adapters/* -> ports/* + external libraries
 
 importしただけではBotの起動、network接続、file writeを行わない。
 
+### `src/forget-after-restore.ts`
+
+バックアップから戻したあと、botを起動する前に運用者が動かすcommand。設定とadapterを組み立て、`runtime/forgotten-accounts.ts` に渡し、数だけを書く。
+
 ### `src/core`
 
 - `command.ts`: `CommandDefinition`、typed match、`CommandContext`
@@ -40,7 +44,7 @@ importしただけではBotの起動、network接続、file writeを行わない
 - `state.ts`: `BotState` とlegacy dataのnormalize
 - `note-text.ts`: 全角と半角、呼びかけの除去、秘密鍵の見分け
 - `plain-text.ts`: 人が書いた短い文から、link・引用・hashtag・見えない文字を除くか、働かない形に変える
-- `personal-data.ts`: 利用者ごとの記録を、数えたり消したりするための形
+- `personal-data.ts`: 利用者ごとの記録を、数えたり消したりするための形と、1人分を消す `forgetPerson`。`わたしを忘れて` と復元したあとの消し直しの両方が使う
 - `clock.ts`、`random.ts`: 時刻と乱数の差し替え境界
 - `safe-error.ts`: logとSentryに残してよいerrorの項目だけを取り出す
 
@@ -55,7 +59,7 @@ importしただけではBotの起動、network接続、file writeを行わない
 - `choice`: 選んで、順番
 - `nostr-id`: NostrのIDに書いてあることの読み取り。リレーには接続しない
 - `calendar`: 次の祝日、祝日までの日数
-- `personal-data`: わたしのデータ、わたしを忘れて。stateの記録を消して保存してから、Redisの記録を消す
+- `personal-data`: わたしのデータ、わたしを忘れて。頼んだ人の名簿に書き、stateの記録を消して保存してから、Redisの記録を消し、消し終えたことも名簿に書く
 - `weather`: location、forecast、map、himawari、radarのmessage
 - `search`: calculator command、note検索
 - `relay-stats`: info、status（結果を10分間共有）、ranking、載せる名前
@@ -71,6 +75,7 @@ commandはconcrete `axios`、`Redis`、`fs`、`child_process`、`Relay` をimpor
 - `RelayPublishError`: client終了、queue満杯／期限切れ、relay拒否のcode、retry可否、元cause
 - `MemoryStore`: `BotState` のload/save
 - `RelayQuery`: strfry scan/count/metadata
+- `ForgottenList`: `わたしを忘れて` と頼んだ人の名簿
 - external service interfaces: weather、currency、search、Redis相当のkey/valueなど
 
 portは利用側の目的に合わせ、外部library固有のresponse型を公開しない。
@@ -83,6 +88,7 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 - `relay-publish-queue.ts`: publishの上限、TTL、retry、優先するeventの順番
 - `nostr-publisher.ts`: eventのpublish port実装
 - `sqlite-memory-store.ts`: `BotState` の保存先。記録のない利用者は保存しない
+- `forgotten-list-file.ts`: 頼んだ人の名簿。公開鍵のHMACと、頼んだ時刻、消し終えた時刻を、足すだけのファイルに書き、diskに届いてから戻る
 - `file-memory-store.ts`: 旧JSON形式の読込とnormalize（初回起動時の取込元）
 - `task-queue.ts`: 同時実行数と待ち行列の長さに上限のある実行係。strfry、計算、地図画像の作成で使う
 - `strfry.ts`: timeout付き非同期process実行。同時に4つまで動かし、定時のrankingを先にする
@@ -99,6 +105,7 @@ portは利用側の目的に合わせ、外部library固有のresponse型を公�
 - `subscriptions.ts`: 名前応答とcommand eventの処理
 - `deliveries.ts`: 時刻が来たreminder、くり返し、todoを、送る文と送ったあとの処理にまとめる
 - `reminder-deletions.ts`: 元のnoteの削除（kind 5）によるreminder、くり返し、todo、メモの取り除きと、削除の履歴の読み直し
+- `forgotten-accounts.ts`: 戻したバックアップのstateとRedisから、頼んだ人の記録をもう一度消す。コピーの時刻と頼みの時刻を比べる
 - `handled-events.ts`: 受け付ける日時の範囲と、答え終えた先の日時のeventの記録
 - `jobs.ts`: ranking、state保存、reminder、healthcheck
 - `shutdown.ts`: job停止とdrain、保存、relay／Redis closeを一度だけ行う
@@ -138,6 +145,8 @@ BotState
 ```
 
 command処理の前に `UserState` をusers mapへ入れ、続けて来たeventでも同じものを使う。答え終えた先の日時のeventは `meta` tableにJSONで保存し、日時が先のものは答える前に保存する。schema versionは変わらない。くり返しのreminderがある人の、最後に話しかけた時刻は `UserState` に残す。cron jobは `SystemState` のreminder、くり返し、todoを、換算commandはcurrency（聞かれたときに取得し10分間使い回す）を更新する。
+
+botがstateを保存するたびに、時刻を `meta` tableの `saved_at` に残す。`わたしを忘れて` は、名簿に書いてから保存するまで途中で待たないので、`saved_at` が頼みより新しいコピーでは、もう消し終えている（保存に失敗したときは元に戻し、消えていないと答える）。Redisは保存のあとに消すので、名簿に別に書く、消し終えた時刻と比べる。
 
 ## Command dispatch
 

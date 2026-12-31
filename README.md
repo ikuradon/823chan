@@ -27,20 +27,23 @@ cp sample.env .env
 
 主なenvironment variable:
 
-| Key                  | 用途                   | 必須条件                            |
-| -------------------- | ---------------------- | ----------------------------------- |
-| `PRIVATE_KEY_HEX`    | BotのNostr秘密鍵       | 常に必須                            |
-| `RELAY_URL`          | 接続先relay            | 未指定時は `wss://yabu.me`          |
-| `ADMIN_HEX`          | rebootを許可する公開鍵 | rebootを使う場合                    |
-| `STATE_DB_FILE`      | state保存先（SQLite）  | 未指定時は `./memory.sqlite`        |
-| `MEMORY_FILE`        | 旧JSON state（取込元） | 未指定時は `./memory.json`          |
-| `STRFRY_EXEC_PATH`   | strfry executable      | relay統計を使う場合                 |
-| `REDIS_URL`          | Redis接続先            | passport／push設定を使う場合        |
-| `SEARCH_API_URL`     | note検索のservice      | 未指定時は `https://search.yabu.me` |
-| `BLOSSOM_SERVER_URL` | 画像を置くserver       | 未指定時は `https://yabu.me`        |
-| `HEALTHCHECK_URL`    | 定期healthcheck先      | 任意                                |
-| `SENTRY_URL`         | Sentry DSN             | 任意                                |
-| `TZ`                 | timezoneとcron基準     | 未指定時は `Asia/Tokyo`             |
+| Key                   | 用途                   | 必須条件                                                  |
+| --------------------- | ---------------------- | --------------------------------------------------------- |
+| `PRIVATE_KEY_HEX`     | BotのNostr秘密鍵       | 常に必須                                                  |
+| `RELAY_URL`           | 接続先relay            | 未指定時は `wss://yabu.me`                                |
+| `ADMIN_HEX`           | rebootを許可する公開鍵 | rebootを使う場合                                          |
+| `STATE_DB_FILE`       | state保存先（SQLite）  | 未指定時は `./memory.sqlite`                              |
+| `MEMORY_FILE`         | 旧JSON state（取込元） | 未指定時は `./memory.json`                                |
+| `FORGOTTEN_LIST_FILE` | 忘れた人の名簿         | 未指定時は `STATE_DB_FILE` と同じ場所の `forgotten.jsonl` |
+| `FORGOTTEN_LIST_KEY`  | 名簿に使う64桁のhex    | バックアップをとる場合                                    |
+| `BACKUP_KEPT_DAYS`    | バックアップを残す日数 | バックアップをとる場合                                    |
+| `STRFRY_EXEC_PATH`    | strfry executable      | relay統計を使う場合                                       |
+| `REDIS_URL`           | Redis接続先            | passport／push設定を使う場合                              |
+| `SEARCH_API_URL`      | note検索のservice      | 未指定時は `https://search.yabu.me`                       |
+| `BLOSSOM_SERVER_URL`  | 画像を置くserver       | 未指定時は `https://yabu.me`                              |
+| `HEALTHCHECK_URL`     | 定期healthcheck先      | 任意                                                      |
+| `SENTRY_URL`          | Sentry DSN             | 任意                                                      |
+| `TZ`                  | timezoneとcron基準     | 未指定時は `Asia/Tokyo`                                   |
 
 全項目は [sample.env](./sample.env) を参照してください。
 
@@ -68,6 +71,28 @@ stateは `STATE_DB_FILE` のSQLite（Node標準の `node:sqlite`）に保存し�
 
 WAL modeのため、稼働中に本体だけをコピーすると `-wal` にある最新の変更が欠けます。
 
+### 復元したあと
+
+バックアップから戻すと、そのあとに `わたしを忘れて はい` で消した記録も戻ります。botを起動する前に、次の順で消し直してください。
+
+1. botと定期のバックアップを止めたまま、`STATE_DB_FILE` を戻す。前のfileの `-wal`／`-shm` が残っていれば、混ざらないように先に別の場所へ移す。Redisも失ったなら、Redisも戻す
+2. `FORGOTTEN_LIST_FILE` には、残っているうちでいちばん新しい名簿を置く。stateと同じ日の古い名簿では、そのあとの頼みが抜ける。続けて使うので、消さない
+3. `pnpm run build` のあと、`node dist/forget-after-restore.js --dry-run` で人数を確かめる。何も消さない
+4. `--dry-run` を外して動かす。`終わりました` と出たら、botを起動する
+
+`REDIS_URL` があるときは、どちらかを必ず付けます。
+
+- `--redis-copied-at=2026-01-02T03:04:05+09:00`: Redisも戻した。バックアップの中身がいつのものかを書く。その場でsnapshotを作ったなら始めた日時、すでにあった `dump.rdb` をコピーしたなら、元のfileの更新日時（書き終えた時）より10分ほど前。コピーしたfileの日時は、コピーした時に変わっていることがある。遅く書くと、消し残しが出る
+- `--without-redis`: Redisは戻していない。Redisには触らない
+
+記録の多くは作った時刻を持たないので、コピーの時刻で見分けます。頼みより前のコピー（同じ時刻や、時刻の分からないものを含む）なら、その人の記録を全部消します。頼みよりあとのコピーなら、残っているのは戻ってきてからの記録（「まだ何も消えていません」と答えた人は、もとの記録）なので、そのまま残します。stateのコピーの時刻は、保存のたびにstateへ書く `saved_at` で分かります。
+
+Redisの記録はstateを保存したあとに消すので、頼みの時刻ではなく、名簿に残る消し終えた時刻（`done`）と比べます。コピーがそれより確かに新しいときだけ、そのまま残します。消し残しや急な停止で `done` がなければ、Redisのコピーがいつのものでも消します。戻ってきた人が、通知の設定をやり直すことになる場合もあります。
+
+消す前にbotを起動すると、`saved_at` が進んで見分けられなくなります。そのときは、もう一度バックアップから戻してください。出力の「stateを最後に保存した日時」がバックアップの日時より新しければ、先にbotが動いています。
+
+このcommandは `saved_at` を進めないので、もっと新しい名簿が見つかれば、botを起動する前なら何度でもやり直せます。
+
 ## 開発command
 
 ```sh
@@ -81,12 +106,14 @@ pnpm run test:integration
 pnpm run build
 pnpm run check
 pnpm run start
+pnpm run forget-after-restore
 ```
 
 - `dev`: TypeScript entrypointを直接起動
 - `check`: format、lint、typecheck、test、buildを順番に検証
 - `test:integration`: 実serviceへのread-only smoke test。通常の `check` には含まれない
 - `start`: build済みの `dist/app.js` をNode.jsで起動
+- `forget-after-restore`: バックアップから戻したあとの消し直し（[復元したあと](#復元したあと)）
 
 通常の変更では `pnpm run check` が成功することを完了条件にします。実relay、Redis、検索service、strfry、外部HTTP APIを使う検証はunit testと分離してください。
 
@@ -151,9 +178,20 @@ INTEGRATION_TARGETS=http,relay pnpm run test:integration
 ## 利用者の記録
 
 `わたしのデータ` は、聞いた本人について覚えていることの種類と数を答えます。`わたしを忘れて はい` は、カウント、ログインボーナス、リマインダ、todo、メモ、番号とお知らせ済みの印、通知の設定、許可証を消します。待ち時間の記録は10分で消えます。公開された投稿とlogは残ります。
+`BACKUP_KEPT_DAYS` を設定すると、消したときの答えで、暗号化した控えにその日数まで残ることも伝えます。バックアップをとっているときだけ、実際に残す日数を設定してください。
+
+`FORGOTTEN_LIST_KEY` を設定すると、頼んだ人を `FORGOTTEN_LIST_FILE` に1行ずつ足します。書き終えてから記録を消し、書けなければ何も消しません。Redisまで全部消し終えたら、終えた時刻を添えた行をもう1つ足します。設定がなければ名簿を残さず、起動時に一度知らせます。
+
+```json
+{"h":"<公開鍵（小文字のhex 64桁の文字列）のHMAC-SHA256>","at":<頼んだ時刻のunix秒>}
+{"h":"<同じ>","at":<同じ>,"done":<消し終えた時刻のunix秒>}
+```
+
+鍵は `openssl rand -hex 32` で作り、`PRIVATE_KEY_HEX` とは別にしてください。変えると、それまでの行がだれのものか分からなくなります。名簿はstateと一緒にバックアップし、鍵は別の場所にも保管してください。
+
 取込元のJSON（`MEMORY_FILE`）とbackupは書き換えないので、要らなくなったものは手で消してください。
 
-利用者ごとの記録を持つ機能を足すときは、`PersonalDataSource`（`src/core/personal-data.ts`）を用意して `src/features/registry.ts` の `sources` に加えてください。
+利用者ごとの記録を持つ機能を足すときは、`PersonalDataSource`（`src/core/personal-data.ts`）を用意して `src/features/registry.ts` の `personalDataSources` に加えてください。
 
 ## 祝日の一覧
 
