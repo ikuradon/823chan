@@ -83,13 +83,15 @@ export function createPersonalDataCommands({
           return 'handled'
         }
 
+        const { pubkey } = context.event
+        const requestedAt = context.clock.unixTime()
         let remaining: string[]
         try {
           // 名簿への記録から保存までは、途中で待たない。保存の時刻で、消す前の控えかどうかを見分ける
-          forgottenList?.append(context.event.pubkey, context.clock.unixTime())
+          forgottenList?.append(pubkey, requestedAt)
           remaining = await forgetPerson(
             sources,
-            { pubkey: context.event.pubkey, system: context.system, user: context.user },
+            { pubkey, system: context.system, user: context.user },
             {
               saveState: () => context.saveState(),
               onExternalError: (error) => logger.error('利用者の記録を消せませんでした', error),
@@ -103,6 +105,14 @@ export function createPersonalDataCommands({
           return 'handled'
         }
 
+        if (remaining.length === 0) {
+          try {
+            forgottenList?.appendErased(pubkey, requestedAt, context.clock.unixTime())
+          } catch (error) {
+            // 記録はもう消えている。終えたことが残らなければ、戻したあとに念のためもう一度消すだけ
+            logger.error('消し終えたことを名簿に書けませんでした', error)
+          }
+        }
         const erased = labels.filter((label) => !remaining.includes(label))
         await context.reply(
           remaining.length === 0

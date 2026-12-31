@@ -474,19 +474,26 @@ describe('わたしのデータ', () => {
     assert.deepEqual([system.reminderList.length, store.size], [3, 4])
   })
 
-  it('頼まれたことを名簿に書いてから消し、書けなければ何も消さない', async () => {
+  it('頼まれたことを名簿に書いてから消し、消し終えたことも書く。書けなければ何も消さない', async () => {
     const steps: string[] = []
     const written = harness({
       store: records(),
-      forgottenList: { append: (pubkey, at) => void steps.push(`${pubkey} ${at}`) },
+      forgottenList: {
+        append: (pubkey, at) => void steps.push(`${pubkey} ${at}`),
+        appendErased: (_pubkey, at, erasedAt) => {
+          steps.push(`done ${at} ${erasedAt} ${written.store.size}`)
+          throw new Error('disk full')
+        },
+      },
     })
     await written.ask('わたしを忘れて')
     assert.equal(steps.length, 0)
-    await written.ask('わたしを忘れて はい', {
+    const done = await written.ask('わたしを忘れて はい', {
       clock: { now: () => new Date(5_000), unixTime: () => 5 },
       saveState: () => void steps.push('save'),
     })
-    assert.deepEqual(steps, [`${PUBKEY} 5`, 'save'])
+    assert.deepEqual(steps, [`${PUBKEY} 5`, 'save', 'done 5 5 1'])
+    assert.match(done, /^全部消しました/)
     assert.equal(written.user.counter, 0)
 
     const failed = harness({
@@ -495,6 +502,7 @@ describe('わたしのデータ', () => {
         append: () => {
           throw new Error('disk full')
         },
+        appendErased: () => assert.fail(),
       },
     })
     assert.match(await failed.ask('わたしを忘れて はい'), /まだ何も消えていません/)
@@ -511,7 +519,10 @@ describe('わたしのデータ', () => {
   })
 
   it('Redisにつながらないときは、分かったことと残ったものを答える', async () => {
-    const { ask: request, user } = harness({ broken: true })
+    const { ask: request, user } = harness({
+      broken: true,
+      forgottenList: { append: () => undefined, appendErased: () => assert.fail() },
+    })
     assert.match(
       await request('わたしのデータ'),
       /ログボ 34日、リマインダ 2件です！\n通知の設定と許可証は、いま確認できませんでした…\n/

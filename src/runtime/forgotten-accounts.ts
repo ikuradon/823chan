@@ -1,6 +1,6 @@
 import { forgetPerson, type PersonalDataSource } from '@/core/personal-data.js'
 import { type BotState, createDefaultUserState } from '@/core/state.js'
-import type { ForgottenRequests } from '@/ports/forgotten-list.js'
+import type { ForgottenRequest, ForgottenRequests } from '@/ports/forgotten-list.js'
 import type { Logger } from '@/ports/logger.js'
 
 export interface ForgetAgainDependencies {
@@ -17,7 +17,7 @@ export interface ForgetAgainDependencies {
 }
 
 export interface ForgetAgainCount {
-  /** 写しより新しい頼みをした人の数。 */
+  /** 写しが、消し終えたあとのものとは言えない人の数。 */
   requested: number
   /** そのうち、写しに記録のある人の数。 */
   found: number
@@ -33,14 +33,23 @@ export interface ForgetAgainResult {
  *
  * 記録の多くは作った時刻を持たないので、写しの時刻と比べる。頼みより古い（同じ時刻を含む）写しなら、
  * その人の記録はどれも頼みより前のもの。新しい写しなら、もう消したあとで、残っているのは戻ってきてからのもの。
+ *
+ * stateは、消すことと写しの時刻の更新を1度の保存で行うので、頼みの時刻と比べればよい。
+ * Redisは保存のあとに消すので、その間の写しにはまだ記録がある。消し終えた時刻と比べ、
+ * 終えたことが分からなければ、写しがいつのものでも消す。
  */
 export async function forgetAgain(
   dependencies: ForgetAgainDependencies
 ): Promise<ForgetAgainResult> {
   const { requests, sources, state, stateCopiedAt = 0, externalCopiedAt, logger } = dependencies
-  const isDue = (copiedAt: number) => (pubkey: string) =>
-    (requests.lastAt(pubkey) ?? -1) >= copiedAt
-  const requested = (copiedAt: number) => requests.times.filter((at) => at >= copiedAt).length
+  const isStateDue = ({ at }: ForgottenRequest) => at >= stateCopiedAt
+  const isExternalDue = ({ erasedAt = Infinity }: ForgottenRequest) =>
+    externalCopiedAt !== undefined && erasedAt >= externalCopiedAt
+  const holdersWho = (holders: Iterable<string>, isDue: (request: ForgottenRequest) => boolean) =>
+    [...holders].filter((pubkey) => {
+      const request = requests.latestOf(pubkey)
+      return request !== undefined && isDue(request)
+    })
 
   // Redisが読めなければ、何も変えないうちに失敗させる
   const externalHolders = new Set<string>()
@@ -52,8 +61,8 @@ export async function forgetAgain(
   const stateHolders = new Set(
     sources.flatMap((source) => [...(source.state?.holders(state) ?? [])])
   )
-  const statePeople = [...stateHolders].filter(isDue(stateCopiedAt))
-  const externalPeople = [...externalHolders].filter(isDue(externalCopiedAt ?? 0))
+  const statePeople = holdersWho(stateHolders, isStateDue)
+  const externalPeople = holdersWho(externalHolders, isExternalDue)
 
   let failed = 0
   if (!dependencies.dryRun) {
@@ -79,12 +88,12 @@ export async function forgetAgain(
   }
 
   return {
-    state: { requested: requested(stateCopiedAt), found: statePeople.length },
+    state: { requested: requests.latest.filter(isStateDue).length, found: statePeople.length },
     ...(externalCopiedAt === undefined
       ? {}
       : {
           external: {
-            requested: requested(externalCopiedAt),
+            requested: requests.latest.filter(isExternalDue).length,
             found: externalPeople.length,
             failed,
           },

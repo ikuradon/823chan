@@ -58,7 +58,7 @@ export async function forgetAfterRestore(
       logger,
     })
 
-    logger.info(`名簿: ${requests.times.length}人、読めない行 ${requests.unreadableLines}行`)
+    logger.info(`名簿: ${requests.latest.length}人、読めない行 ${requests.unreadableLines}行`)
     logger.info(
       savedAt === undefined
         ? 'stateを最後に保存した日時: 記録なし（どの頼みよりも古いとみなします）'
@@ -127,7 +127,7 @@ function parseTime(value: string): number {
 }
 
 function counts({ requested, found }: ForgetAgainCount): string {
-  return `コピーのあとに頼んだ人 ${requested}人、そのうち記録のある人 ${found}人`
+  return `消し直す頼み ${requested}人、そのうち記録のある人 ${found}人`
 }
 
 function time(at: number): string {

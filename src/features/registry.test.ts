@@ -45,7 +45,10 @@ describe('command registry', () => {
     },
     holidays: { getHolidays: async () => [] },
     personalData: {
-      forgottenList: { append: (pubkey, at) => void forgotten.push(`${pubkey} ${at}`) },
+      forgottenList: {
+        append: (pubkey, at) => void forgotten.push(`${pubkey} ${at}`),
+        appendErased: (_pubkey, _at, erasedAt) => void forgotten.push(`done ${erasedAt}`),
+      },
       backupKeptDays: 9,
     },
     logger: { info: () => undefined, error: () => undefined },
@@ -65,7 +68,7 @@ describe('command registry', () => {
       requestShutdown: () => undefined,
       saveState: () => undefined,
     })
-    assert.deepEqual(forgotten, ['me 5'])
+    assert.deepEqual(forgotten, ['me 5', 'done 5'])
     assert.match(replies.join(), /最長9日残ることがあり/)
   })
 

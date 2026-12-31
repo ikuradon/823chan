@@ -2,12 +2,19 @@ import { createHmac } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-import type { ForgottenList, ForgottenRequests } from '@/ports/forgotten-list.js'
+import type { ForgottenList, ForgottenRequest, ForgottenRequests } from '@/ports/forgotten-list.js'
 
 const LINE_FEED = 0x0a
 
+interface ListLine {
+  h: string
+  at: number
+  done?: number
+}
+
 /**
  * 1行に1件のJSON `{"h":"<HMAC-SHA256>","at":<秒>}` を、足すだけのファイル。
+ * 全部消し終えたら、同じ `h` と `at` に、終えた時刻 `done` を添えた行を足す。
  * `h` は公開鍵（小文字のhex 64桁の文字列）から作るので、鍵がなければ公開鍵の総当たりでも分からない。
  */
 export class ForgottenListFile implements ForgottenList {
@@ -21,13 +28,21 @@ export class ForgottenListFile implements ForgottenList {
   }
 
   append(pubkey: string, at: number): void {
+    this.appendLine({ h: this.hash(pubkey), at })
+  }
+
+  appendErased(pubkey: string, at: number, erasedAt: number): void {
+    this.appendLine({ h: this.hash(pubkey), at, done: erasedAt })
+  }
+
+  private appendLine(line: ListLine): void {
     const directory = path.dirname(this.filePath)
     fs.mkdirSync(directory, { recursive: true })
     const file = fs.openSync(this.filePath, 'a+', 0o600)
     try {
       // 前に書きかけで止まっていたら、その行につなげない
       const separator = endsInsideLine(file) ? '\n' : ''
-      fs.writeFileSync(file, `${separator}${JSON.stringify({ h: this.hash(pubkey), at })}\n`)
+      fs.writeFileSync(file, `${separator}${JSON.stringify(line)}\n`)
       fs.fsyncSync(file)
     } finally {
       fs.closeSync(file)
@@ -36,18 +51,26 @@ export class ForgottenListFile implements ForgottenList {
   }
 
   read(): ForgottenRequests {
-    const lastAt = new Map<string, number>()
+    const latest = new Map<string, ForgottenRequest>()
     let unreadableLines = 0
     for (const line of fs.readFileSync(this.filePath, 'utf8').split('\n')) {
       if (line.trim().length === 0) continue
-      const request = parseLine(line)
-      if (request === undefined) unreadableLines += 1
-      else lastAt.set(request.h, Math.max(request.at, lastAt.get(request.h) ?? 0))
+      const parsed = parseLine(line)
+      if (parsed === undefined) {
+        unreadableLines += 1
+        continue
+      }
+      const { h, at, done } = parsed
+      const known = latest.get(h)
+      if (known !== undefined && known.at > at) continue
+      // 終えた時刻は、同じ頼みのものだけを使う。前の頼みを終えても、次の頼みの分は残っている
+      const erasedAt = done ?? (known?.at === at ? known.erasedAt : undefined)
+      latest.set(h, { at, ...(erasedAt === undefined ? {} : { erasedAt }) })
     }
     return {
-      times: [...lastAt.values()],
+      latest: [...latest.values()],
       unreadableLines,
-      lastAt: (pubkey) => lastAt.get(this.hash(pubkey)),
+      latestOf: (pubkey) => latest.get(this.hash(pubkey)),
     }
   }
 
@@ -74,13 +97,17 @@ function syncDirectory(directory: string): void {
   }
 }
 
-function parseLine(line: string): { h: string; at: number } | undefined {
+function parseLine(line: string): ListLine | undefined {
   try {
-    const { h, at } = JSON.parse(line) as { h?: unknown; at?: unknown }
-    return typeof h === 'string' && /^[0-9a-f]{64}$/.test(h) && Number.isSafeInteger(at)
-      ? { h, at: at as number }
-      : undefined
+    const { h, at, done } = JSON.parse(line) as Record<string, unknown>
+    if (typeof h !== 'string' || !/^[0-9a-f]{64}$/.test(h) || !isTime(at)) return undefined
+    // 終えた時刻が頼みより前なら、時計がずれている。終えたとはみなさない
+    return { h, at, ...(isTime(done) && done >= at ? { done } : {}) }
   } catch {
     return undefined
   }
+}
+
+function isTime(value: unknown): value is number {
+  return Number.isSafeInteger(value)
 }

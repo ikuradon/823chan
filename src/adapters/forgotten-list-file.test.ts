@@ -34,10 +34,28 @@ describe('ForgottenListFile', () => {
     assert.equal(statSync(file).mode & 0o777, 0o600)
 
     const requests = list.read()
-    assert.deepEqual([requests.lastAt(ALICE), requests.lastAt(BOB)], [200, 150])
-    assert.equal(requests.lastAt('04'.repeat(32)), undefined)
-    assert.deepEqual([requests.times, requests.unreadableLines], [[200, 150], 0])
-    assert.equal(new ForgottenListFile(file, '0b'.repeat(32)).read().lastAt(ALICE), undefined)
+    assert.deepEqual([requests.latestOf(ALICE), requests.latestOf(BOB)], [{ at: 200 }, { at: 150 }])
+    assert.equal(requests.latestOf('04'.repeat(32)), undefined)
+    assert.deepEqual([requests.latest.length, requests.unreadableLines], [2, 0])
+    assert.equal(new ForgottenListFile(file, '0b'.repeat(32)).read().latestOf(ALICE), undefined)
+  })
+
+  it('消し終えた時刻は、その頼みの分だけに使う', () => {
+    const list = new ForgottenListFile(file, KEY)
+    const latest = () => list.read().latestOf(ALICE)
+    list.append(ALICE, 100)
+    list.appendErased(ALICE, 100, 102)
+    assert.match(readFileSync(file, 'utf8'), /\n\{"h":"[0-9a-f]{64}","at":100,"done":102\}\n$/)
+    assert.deepEqual(latest(), { at: 100, erasedAt: 102 })
+    // 前の頼みの消去が、次の頼みのあとに終わることもある
+    list.append(ALICE, 107)
+    list.appendErased(ALICE, 100, 109)
+    assert.deepEqual(latest(), { at: 107 })
+    list.appendErased(ALICE, 107, 106)
+    assert.deepEqual(latest(), { at: 107 })
+    list.appendErased(ALICE, 107, 110)
+    assert.deepEqual(latest(), { at: 107, erasedAt: 110 })
+    assert.deepEqual([list.read().latest.length, list.read().unreadableLines], [1, 0])
   })
 
   it('書きかけの行があっても、次の行は読める', () => {
@@ -47,7 +65,7 @@ describe('ForgottenListFile', () => {
     list.append(BOB, 150)
 
     const requests = list.read()
-    assert.deepEqual([requests.lastAt(ALICE), requests.lastAt(BOB)], [100, 150])
+    assert.deepEqual([requests.latestOf(ALICE), requests.latestOf(BOB)], [{ at: 100 }, { at: 150 }])
     assert.equal(requests.unreadableLines, 1)
   })
 

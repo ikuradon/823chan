@@ -8,7 +8,10 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { ForgottenListFile } from '@/adapters/forgotten-list-file.js'
 import { SqliteMemoryStore } from '@/adapters/sqlite-memory-store.js'
 import { loadConfig } from '@/config/environment.js'
+import { SystemClock } from '@/core/clock.js'
 import { type BotState, createDefaultSystemState, createDefaultUserState } from '@/core/state.js'
+import { createPersonalDataCommands } from '@/features/personal-data/commands.js'
+import { personalDataSources } from '@/features/registry.js'
 import { forgetAfterRestore } from '@/forget-after-restore.js'
 
 const KEY = '0a'.repeat(32)
@@ -149,22 +152,19 @@ describe('バックアップから戻したあとの消し直し', () => {
 
     const tried = await run(['--dry-run'])
     assert.match(tried.output, /名簿: 2人、読めない行 0行/)
-    assert.match(tried.output, /state: コピーのあとに頼んだ人 2人、そのうち記録のある人 2人/)
+    assert.match(tried.output, /state: 消し直す頼み 2人、そのうち記録のある人 2人/)
     assert.match(tried.output, /何も消していません/)
     assert.deepEqual(read(), before)
 
     const { finished, output } = await run()
     assert.equal(finished, true)
-    assert.match(
-      output,
-      /state: コピーのあとに頼んだ人 2人、そのうち記録のある人 2人\nRedis: 触って/
-    )
+    assert.match(output, /state: 消し直す頼み 2人、そのうち記録のある人 2人\nRedis: 触って/)
     const after = read()
     assert.deepEqual(holders(after), [BOB])
     assert.deepEqual(after.users.get(BOB), before.users.get(BOB))
 
     const again = await run()
-    assert.match(again.output, /頼んだ人 2人、そのうち記録のある人 0人/)
+    assert.match(again.output, /消し直す頼み 2人、そのうち記録のある人 0人/)
     assert.deepEqual(read(), after)
   })
 
@@ -196,6 +196,7 @@ describe('バックアップから戻したあとの消し直し', () => {
   it('Redisは、Redisの写しの時刻で見分ける', async () => {
     restore()
     list().append(ALICE, COPIED_AT - 10)
+    list().appendErased(ALICE, COPIED_AT - 10, COPIED_AT - 9)
     list().append(DAVE, COPIED_AT + 10)
     const kept = [`passport-${ALICE}`, `push-${BOB}-1`, `push-${DAVE}-999`, 'push-other']
     const { store, connect } = redis([...kept, `passport-${DAVE}`, `push-${DAVE}-4`])
@@ -205,13 +206,91 @@ describe('バックアップから戻したあとの消し直し', () => {
     await run([...args, '--dry-run'], env, connect)
     assert.equal(store.size, 6)
     const { output } = await run(args, env, connect)
-    assert.match(
-      output,
-      /Redis: コピーのあとに頼んだ人 1人、そのうち記録のある人 1人、消せなかった人 0人/
-    )
+    assert.match(output, /Redis: 消し直す頼み 1人、そのうち記録のある人 1人、消せなかった人 0人/)
     assert.deepEqual([...store], kept)
     assert.match((await run(args, env, connect)).output, /Redis: .*そのうち記録のある人 0人/)
     assert.equal(holders(read()).length, 3)
+  })
+
+  it('頼みから消し終えるまでの間に写したRedisは、消し終える前のものとして消す', async () => {
+    const env = { REDIS_URL: 'redis://localhost' }
+    const args = [`--redis-copied-at=${REDIS_COPIED_AT}`]
+    const keys = [`passport-${DAVE}`, `push-${DAVE}-1`]
+    const remaining = async (at: number, erasedAt?: number) => {
+      rmSync(file('forgotten.jsonl'), { force: true })
+      list().append(DAVE, at)
+      if (erasedAt !== undefined) list().appendErased(DAVE, at, erasedAt)
+      const { store, connect } = redis(keys)
+      await run(args, env, connect)
+      return store.size
+    }
+    restore()
+    assert.equal(await remaining(COPIED_AT - 1, COPIED_AT + 1), 0)
+    assert.equal(await remaining(COPIED_AT - 1, COPIED_AT), 0)
+    assert.equal(await remaining(COPIED_AT - 2, COPIED_AT - 1), 2)
+    // 消し残した、途中で止まった、終えた時刻を書かない版の行
+    assert.equal(await remaining(COPIED_AT - 1_000), 0)
+  })
+
+  it('botがRedisを消し終える前のコピーを戻しても消し、終えたあとのコピーは残す', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: COPIED_AT * 1_000 })
+    const { store, connect } = redis([`passport-${ALICE}`, `push-${ALICE}-1`])
+    let finishDelete = () => {}
+    let deleteStarted = () => {}
+    const deleting = new Promise<void>((resolve) => (deleteStarted = resolve))
+    const slow = {
+      ...connect(),
+      delete: async (keys: readonly string[]) => {
+        const finished = new Promise<void>((resolve) => (finishDelete = resolve))
+        deleteStarted()
+        await finished
+        for (const key of keys) store.delete(key)
+      },
+    }
+    restore()
+    const memory = new SqliteMemoryStore(file('memory.sqlite'))
+    const state = memory.load()
+    const [forget] = createPersonalDataCommands({
+      sources: personalDataSources(slow),
+      logger: { info: () => undefined, error: () => undefined },
+      forgottenList: list(),
+    }).filter(({ name }) => name === 'forget-me')
+
+    t.mock.timers.setTime((COPIED_AT + 10) * 1_000)
+    const answered = forget!.match('わたしを忘れて はい')!.execute({
+      event: { id: '', pubkey: ALICE, kind: 1, content: '', tags: [], created_at: 0, sig: '' },
+      system: state.system,
+      user: state.users.get(ALICE)!,
+      clock: new SystemClock(),
+      random: { next: () => 0 },
+      reply: async () => undefined,
+      react: async () => undefined,
+      requestShutdown: () => undefined,
+      saveState: () => memory.save(state),
+    })
+    await deleting
+    // stateは、頼みの時刻を過ぎて見えるコピーなら、必ず消したあと
+    assert.deepEqual(holders(read()), [BOB, CAROL])
+    const during = [...store]
+    t.mock.timers.setTime((COPIED_AT + 12) * 1_000)
+    finishDelete()
+    await answered
+    memory.close()
+    assert.deepEqual([during.length, store.size], [2, 0])
+
+    const env = { REDIS_URL: 'redis://localhost' }
+    const copiedAt = (seconds: number) => [
+      `--redis-copied-at=${new Date((COPIED_AT + seconds) * 1_000).toISOString()}`,
+    ]
+    t.mock.timers.setTime((COPIED_AT + 100) * 1_000)
+    for (const seconds of [10, 11, 12]) {
+      const restored = redis(during)
+      await run(copiedAt(seconds), env, restored.connect)
+      assert.equal(restored.store.size, 0, `${seconds}`)
+    }
+    const returned = redis([`push-${ALICE}-4`])
+    await run(copiedAt(13), env, returned.connect)
+    assert.equal(returned.store.size, 1)
   })
 
   it('Redisが読めなければ何も変えず、消せなければ、もう一度動かすと続きを消す', async () => {
