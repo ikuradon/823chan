@@ -105,7 +105,8 @@ export function createPersonalDataCommands({
           return 'handled'
         }
 
-        if (remaining.length === 0) {
+        // Redisの設定がなければ、そこに記録が残っていても分からないので、終えたとは書かない
+        if (remaining.length === 0 && sources.some(({ external }) => external !== undefined)) {
           try {
             forgottenList?.appendErased(pubkey, requestedAt, context.clock.unixTime())
           } catch (error) {

@@ -62,10 +62,13 @@ export class ForgottenListFile implements ForgottenList {
       }
       const { h, at, done } = parsed
       const known = latest.get(h)
-      if (known !== undefined && known.at > at) continue
-      // 終えた時刻は、同じ頼みのものだけを使う。前の頼みを終えても、次の頼みの分は残っている
-      const erasedAt = done ?? (known?.at === at ? known.erasedAt : undefined)
-      latest.set(h, { at, ...(erasedAt === undefined ? {} : { erasedAt }) })
+      if (done === undefined) {
+        // 新しい頼み。時計が戻って時刻が前や同じになっていても、まだ終えていない
+        latest.set(h, { at: Math.max(at, known?.at ?? at) })
+      } else if (known === undefined || at >= known.at) {
+        // 前の頼みを終えても、次の頼みの分は残っているので、最後の頼みのものだけを使う
+        latest.set(h, { at, erasedAt: done })
+      }
     }
     return {
       latest: [...latest.values()],

@@ -519,9 +519,13 @@ describe('わたしのデータ', () => {
   })
 
   it('Redisにつながらないときは、分かったことと残ったものを答える', async () => {
+    const erased: string[] = []
     const { ask: request, user } = harness({
       broken: true,
-      forgottenList: { append: () => undefined, appendErased: () => assert.fail() },
+      forgottenList: {
+        append: () => undefined,
+        appendErased: (pubkey) => void erased.push(pubkey),
+      },
     })
     assert.match(
       await request('わたしのデータ'),
@@ -533,5 +537,6 @@ describe('わたしのデータ', () => {
         '少し待ってから、もう一度「わたしを忘れて はい」と送ってください！'
     )
     assert.equal(user.counter, 0)
+    assert.deepEqual(erased, [])
   })
 })

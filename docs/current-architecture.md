@@ -146,7 +146,7 @@ BotState
 
 command処理の前に `UserState` をusers mapへ入れ、続けて来たeventでも同じものを使う。答え終えた先の日時のeventは `meta` tableにJSONで保存し、日時が先のものは答える前に保存する。schema versionは変わらない。くり返しのreminderがある人の、最後に話しかけた時刻は `UserState` に残す。cron jobは `SystemState` のreminder、くり返し、todoを、換算commandはcurrency（聞かれたときに取得し10分間使い回す）を更新する。
 
-botがstateを保存するたびに、時刻を `meta` tableの `saved_at` に残す。`わたしを忘れて` は、名簿に書いてから保存するまで途中で待たないので、`saved_at` が頼みより新しいコピーでは、もう消し終えている。Redisは保存のあとに消すので、名簿に別に書く、消し終えた時刻と比べる。
+botがstateを保存するたびに、時刻を `meta` tableの `saved_at` に残す。`わたしを忘れて` は、名簿に書いてから保存するまで途中で待たないので、`saved_at` が頼みより新しいコピーでは、もう消し終えている（保存に失敗したときは元に戻し、消えていないと答える）。Redisは保存のあとに消すので、名簿に別に書く、消し終えた時刻と比べる。
 
 ## Command dispatch
 

@@ -68,7 +68,7 @@ describe('command registry', () => {
       requestShutdown: () => undefined,
       saveState: () => undefined,
     })
-    assert.deepEqual(forgotten, ['me 5', 'done 5'])
+    assert.deepEqual(forgotten, ['me 5'])
     assert.match(replies.join(), /最長9日残ることがあり/)
   })
 

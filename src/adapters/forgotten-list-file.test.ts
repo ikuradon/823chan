@@ -55,6 +55,9 @@ describe('ForgottenListFile', () => {
     assert.deepEqual(latest(), { at: 107 })
     list.appendErased(ALICE, 107, 110)
     assert.deepEqual(latest(), { at: 107, erasedAt: 110 })
+    // 時計が戻ったあとや同じ秒の、まだ終えていない頼み
+    list.append(ALICE, 105)
+    assert.deepEqual(latest(), { at: 107 })
     assert.deepEqual([list.read().latest.length, list.read().unreadableLines], [1, 0])
   })
 
